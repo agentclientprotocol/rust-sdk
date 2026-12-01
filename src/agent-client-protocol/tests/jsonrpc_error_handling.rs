@@ -313,10 +313,7 @@ async fn test_invalid_json() {
                   "id": null,
                   "error": {
                     "code": -32700,
-                    "message": "Parse error",
-                    "data": {
-                      "line": "{\"method\": \"test\", \"id\": 1, INVALID}"
-                    }
+                    "message": "Parse error"
                   }
                 }"#]]
             .assert_eq(&serde_json::to_string_pretty(&response).unwrap());
@@ -926,10 +923,7 @@ async fn test_invalid_utf8_is_replaced_and_connection_stays_alive() {
             let parse_error = read_jsonrpc_response_line(&mut client_reader).await;
             assert_eq!(parse_error["id"], serde_json::Value::Null);
             assert_eq!(parse_error["error"]["code"], -32700);
-            assert_eq!(
-                parse_error["error"]["data"]["line"],
-                "\u{FFFD}{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"simple_method\"}"
-            );
+            assert_eq!(parse_error["error"].get("data"), None);
 
             // Inside a string, the message is delivered with the replacement.
             client_writer
