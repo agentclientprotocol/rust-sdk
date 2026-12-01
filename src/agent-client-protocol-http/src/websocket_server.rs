@@ -603,7 +603,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["id"], serde_json::Value::Null);
         assert_eq!(value["error"]["code"], -32700);
-        assert_eq!(value["error"]["data"]["line"], "{not json");
+        assert_eq!(value["error"].get("data"), None);
 
         let parsed = serde_json::from_value::<RawJsonRpcMessage>(value).unwrap();
         assert!(matches!(

@@ -19,7 +19,8 @@ fn parse_incoming_line(line: &str) -> TransportFrame {
             );
             return TransportFrame::Malformed {
                 raw: line.to_owned(),
-                error: crate::Error::parse_error().data(serde_json::json!({ "line": line })),
+                // The line can hold private input, so do not send it back.
+                error: crate::Error::parse_error(),
             };
         }
     };
@@ -392,6 +393,7 @@ mod tests {
 
         assert_eq!(raw, "[");
         assert_eq!(error.code, ErrorCode::PARSE_ERROR);
+        assert_eq!(error.data, None);
     }
 
     #[test]
