@@ -319,15 +319,15 @@ impl Serialize for RawJsonRpcMessage {
     where
         S: serde::Serializer,
     {
+        // Wrap a borrow: `&T` serializes exactly as `T` does, so the envelope
+        // never needs its own copy of the params or result.
         match self {
-            Self::Request(request) => {
-                VersionedJsonRpcMessage::wrap(request.clone()).serialize(serializer)
-            }
+            Self::Request(request) => VersionedJsonRpcMessage::wrap(request).serialize(serializer),
             Self::Notification(notification) => {
-                VersionedJsonRpcMessage::wrap(notification.clone()).serialize(serializer)
+                VersionedJsonRpcMessage::wrap(notification).serialize(serializer)
             }
             Self::Response(response) => {
-                VersionedJsonRpcMessage::wrap(response.clone()).serialize(serializer)
+                VersionedJsonRpcMessage::wrap(response).serialize(serializer)
             }
         }
     }
