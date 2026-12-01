@@ -1703,7 +1703,7 @@ fn install_proxy_session_routing(
     cx: &ConnectionTo<Conductor>,
     response: &serde_json::Value,
 ) -> Result<(), crate::Error> {
-    let envelope: NewSessionResponseEnvelope = crate::util::json_cast(response)?;
+    let envelope: NewSessionResponseEnvelope = crate::util::deserialize_result(response)?;
     cx.add_dynamic_handler(ProxySessionMessages::new(envelope.session_id))?
         .detach();
     Ok(())

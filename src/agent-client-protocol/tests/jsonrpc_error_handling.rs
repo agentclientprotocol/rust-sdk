@@ -8,8 +8,8 @@
 //! - Missing/invalid parameters
 
 use agent_client_protocol::{
-    Channel, ConnectionTo, Dispatch, Handled, JsonRpcMessage, JsonRpcRequest, JsonRpcResponse,
-    RawJsonRpcMessage, Responder, SentRequest, TransportFrame, role::UntypedRole,
+    Channel, ConnectionTo, Dispatch, Handled, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest,
+    JsonRpcResponse, RawJsonRpcMessage, Responder, SentRequest, TransportFrame, role::UntypedRole,
 };
 use expect_test::expect;
 use futures::{AsyncRead, AsyncWrite, StreamExt as _};
@@ -176,39 +176,10 @@ async fn raw_peer_errors_are_interpreted_only_at_typed_acp_dispatch() {
 // Test types
 // ============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcRequest)]
+#[request(method = "simple_method", response = SimpleResponse)]
 struct SimpleRequest {
     message: String,
-}
-
-impl JsonRpcMessage for SimpleRequest {
-    fn matches_method(method: &str) -> bool {
-        method == "simple_method"
-    }
-
-    fn method(&self) -> &'static str {
-        "simple_method"
-    }
-
-    fn to_untyped_message(
-        &self,
-    ) -> Result<agent_client_protocol::UntypedMessage, agent_client_protocol::Error> {
-        agent_client_protocol::UntypedMessage::new(self.method(), self)
-    }
-
-    fn parse_message(
-        method: &str,
-        params: &serde_json::Value,
-    ) -> Result<Self, agent_client_protocol::Error> {
-        if !Self::matches_method(method) {
-            return Err(agent_client_protocol::Error::method_not_found());
-        }
-        agent_client_protocol::util::json_cast_params(params)
-    }
-}
-
-impl JsonRpcRequest for SimpleRequest {
-    type Response = SimpleResponse;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -229,38 +200,11 @@ impl JsonRpcResponse for SimpleResponse {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcNotification)]
+#[notification(method = "simple_notification")]
 struct SimpleNotification {
     message: String,
 }
-
-impl JsonRpcMessage for SimpleNotification {
-    fn matches_method(method: &str) -> bool {
-        method == "simple_notification"
-    }
-
-    fn method(&self) -> &'static str {
-        "simple_notification"
-    }
-
-    fn to_untyped_message(
-        &self,
-    ) -> Result<agent_client_protocol::UntypedMessage, agent_client_protocol::Error> {
-        agent_client_protocol::UntypedMessage::new(self.method(), self)
-    }
-
-    fn parse_message(
-        method: &str,
-        params: &serde_json::Value,
-    ) -> Result<Self, agent_client_protocol::Error> {
-        if !Self::matches_method(method) {
-            return Err(agent_client_protocol::Error::method_not_found());
-        }
-        agent_client_protocol::util::json_cast_params(params)
-    }
-}
-
-impl agent_client_protocol::JsonRpcNotification for SimpleNotification {}
 
 // ============================================================================
 // Test 1: Invalid JSON (complete line with parse error)

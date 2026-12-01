@@ -127,12 +127,7 @@ where
             "phase": "serialization"
         }))
     })?;
-    serde_json::from_value(json).map_err(|e| {
-        crate::Error::parse_error().data(serde_json::json!({
-            "error": e.to_string(),
-            "phase": "deserialization"
-        }))
-    })
+    deserialize_result(json)
 }
 
 /// Cast incoming request/notification params into a typed payload.
@@ -154,8 +149,51 @@ where
             "phase": "serialization"
         }))
     })?;
-    serde_json::from_value(json).map_err(|e| {
+    deserialize_params(json)
+}
+
+/// Like [`json_cast_params`], for params that are already JSON.
+///
+/// Takes a `&Value` or a `Value` and decodes it directly, without first copying
+/// it into a new JSON value.
+///
+/// # Errors
+///
+/// Returns Invalid params (`-32602`) if decoding fails, with the same error
+/// data as [`json_cast_params`].
+#[doc(hidden)]
+pub fn deserialize_params<'de, M>(
+    params: impl serde::Deserializer<'de, Error = serde_json::Error>,
+) -> Result<M, crate::Error>
+where
+    M: serde::de::DeserializeOwned,
+{
+    M::deserialize(params).map_err(|e| {
         crate::Error::invalid_params().data(serde_json::json!({
+            "error": e.to_string(),
+            "phase": "deserialization"
+        }))
+    })
+}
+
+/// Like [`json_cast`], for a result that is already JSON.
+///
+/// Takes a `&Value` or a `Value` and decodes it directly, without first copying
+/// it into a new JSON value.
+///
+/// # Errors
+///
+/// Returns Parse error (`-32700`) if decoding fails, with the same error data
+/// as [`json_cast`].
+#[doc(hidden)]
+pub fn deserialize_result<'de, M>(
+    result: impl serde::Deserializer<'de, Error = serde_json::Error>,
+) -> Result<M, crate::Error>
+where
+    M: serde::de::DeserializeOwned,
+{
+    M::deserialize(result).map_err(|e| {
+        crate::Error::parse_error().data(serde_json::json!({
             "error": e.to_string(),
             "phase": "deserialization"
         }))
