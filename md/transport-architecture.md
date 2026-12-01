@@ -393,6 +393,12 @@ sent `SIGTERM`, followed by `SIGKILL` if it has not exited two seconds later.
 On Windows the process is killed. An exit that the SDK forced this way is not
 reported as an error.
 
+If a write fails or an unanswered request ends the connection on stdout EOF,
+`AcpAgent` also waits up to one second for the child to exit. A nonzero exit
+in that window supplies the connection error, including the stderr tail.
+A successful exit or an expired wait preserves the original error.
+An independent client error, such as a cancelled operation, bypasses this wait.
+
 Dropping the connection future is cancellation and cannot wait, so it kills
 the agent's process group immediately with `SIGKILL`.
 
