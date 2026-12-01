@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.6.2](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-conductor-v5.6.1...agent-client-protocol-conductor-v5.6.2) - 2026-12-01
+
+### Fixed
+
+- *(acp)* stop echoing undecodable JSON in error data ([#536](https://github.com/agentclientprotocol/rust-sdk/pull/536))
+
 ## [5.6.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-conductor-v5.5.1...agent-client-protocol-conductor-v5.6.0) - 2026-11-24
 
 ### Added
