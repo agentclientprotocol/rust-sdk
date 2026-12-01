@@ -235,7 +235,7 @@ pub use component::{ConnectTo, ConnectionDriver, DynConnectTo};
 /// Implementation details used by the derive macros.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::util::{json_cast, json_cast_params};
+    pub use crate::util::{deserialize_params, deserialize_result, json_cast, json_cast_params};
     pub use serde;
     pub use serde_json;
 }

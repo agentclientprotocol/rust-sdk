@@ -43,7 +43,7 @@ macro_rules! impl_jsonrpc_request {
                 if method != $method {
                     return Err($crate::Error::method_not_found());
                 }
-                $crate::util::json_cast_params(params)
+                $crate::util::deserialize_params(params)
             }
         }
 
@@ -57,7 +57,7 @@ macro_rules! impl_jsonrpc_request {
             }
 
             fn from_json(_method: &str, value: serde_json::Value) -> Result<Self, $crate::Error> {
-                $crate::util::json_cast(&value)
+                $crate::util::deserialize_result(value)
             }
         }
     };
@@ -91,7 +91,7 @@ macro_rules! impl_jsonrpc_notification {
                 if method != $method {
                     return Err($crate::Error::method_not_found());
                 }
-                $crate::util::json_cast_params(params)
+                $crate::util::deserialize_params(params)
             }
         }
 

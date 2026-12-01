@@ -73,7 +73,7 @@ macro_rules! impl_proxy_jsonrpc {
                     if method != PROXY_SUCCESSOR {
                         return Err(crate::Error::method_not_found());
                     }
-                    crate::util::json_cast_params(params)
+                    crate::util::deserialize_params(params)
                 }
             }
 
@@ -113,12 +113,12 @@ macro_rules! impl_proxy_jsonrpc {
                     params: &serde_json::Value,
                 ) -> Result<Self, crate::Error> {
                     match method {
-                        PROXY_INITIALIZE => crate::util::json_cast_params(params).map(
+                        PROXY_INITIALIZE => crate::util::deserialize_params(params).map(
                             |value: InitializeProxyRequest| {
                                 Self::InitializeProxyRequest(value.into())
                             },
                         ),
-                        PROXY_SUCCESSOR => crate::util::json_cast_params(params).map(
+                        PROXY_SUCCESSOR => crate::util::deserialize_params(params).map(
                             |value: ProxySuccessorRequest| {
                                 Self::ProxySuccessorRequest(value.into())
                             },
@@ -139,11 +139,11 @@ macro_rules! impl_proxy_jsonrpc {
 
                 fn from_json(method: &str, value: serde_json::Value) -> Result<Self, crate::Error> {
                     match method {
-                        PROXY_INITIALIZE => {
-                            crate::util::json_cast(value).map(|value: InitializeProxyResponse| {
+                        PROXY_INITIALIZE => crate::util::deserialize_result(value).map(
+                            |value: InitializeProxyResponse| {
                                 Self::InitializeProxyResponse(value.into())
-                            })
-                        }
+                            },
+                        ),
                         PROXY_SUCCESSOR => ProxySuccessorResponse::from_json(method, value).map(
                             |value: ProxySuccessorResponse| {
                                 Self::ProxySuccessorResponse(value.into())
@@ -172,7 +172,7 @@ macro_rules! impl_proxy_jsonrpc {
                     params: &serde_json::Value,
                 ) -> Result<Self, crate::Error> {
                     match method {
-                        PROXY_SUCCESSOR => crate::util::json_cast_params(params).map(
+                        PROXY_SUCCESSOR => crate::util::deserialize_params(params).map(
                             |value: ProxySuccessorNotification| {
                                 Self::ProxySuccessorNotification(value.into())
                             },
@@ -271,7 +271,7 @@ impl<M: JsonRpcMessage> JsonRpcMessage for SuccessorMessage<M> {
             return Err(crate::Error::method_not_found());
         }
         // A notification envelope has the same fields as a request envelope.
-        let envelope: v1::ProxySuccessorNotification = crate::util::json_cast_params(params)?;
+        let envelope: v1::ProxySuccessorNotification = crate::util::deserialize_params(params)?;
         if !M::matches_method(&envelope.method) {
             return Err(crate::Error::method_not_found());
         }
