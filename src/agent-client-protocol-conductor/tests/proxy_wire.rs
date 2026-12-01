@@ -438,7 +438,7 @@ async fn successor_envelope_params_are_optional() {
     transcript.check(&expect![[r#"
         conductor -> agent: {"jsonrpc":"2.0","method":"_vendor/omitted"}
         conductor -> agent: {"jsonrpc":"2.0","method":"_vendor/null"}
-        conductor -> proxy: {"jsonrpc":"2.0","id":"p-bad","error":{"code":-32602,"message":"Invalid params","data":{"error":"missing field `method`","json":{"params":{}},"phase":"deserialization"}}}
+        conductor -> proxy: {"jsonrpc":"2.0","id":"p-bad","error":{"code":-32602,"message":"Invalid params","data":{"error":"missing field `method`","phase":"deserialization"}}}
     "#]]);
 }
 

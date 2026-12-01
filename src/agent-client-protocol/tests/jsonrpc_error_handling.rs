@@ -847,9 +847,6 @@ async fn test_bad_request_params_return_invalid_params_and_connection_stays_aliv
                     "message": "Invalid params",
                     "data": {
                       "error": "missing field `message`",
-                      "json": {
-                        "content": "hello"
-                      },
                       "phase": "deserialization"
                     }
                   }

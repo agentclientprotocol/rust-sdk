@@ -7,16 +7,18 @@ application-controlled message or data.
 
 This applies to malformed typed notifications, request and notification handler
 failures (including dynamic handlers), and outgoing error responses. Serde parse
-reasons can quote invalid strings or enum variants, so merely omitting
-`Error.data.json` would not make those reasons safe to log. The SDK does not
-extract field paths from free-form error text; there is currently no separately
-trusted structured field path to include in these warnings.
+reasons can quote invalid strings or enum variants, so they are not safe to log
+even though the errors for params and results that cannot be decoded leave out
+the failing JSON. The SDK does not extract field paths from free-form error text;
+there is currently no separately trusted structured field path to include in
+these warnings.
 
 ## Detailed diagnostics are sensitive
 
-The errors returned to callers and sent to peers are unchanged. In particular,
-`util::json_cast` and `util::json_cast_params` can include the complete failing
-JSON input and a payload-bearing parse reason. Applications should not log these
+Log redaction does not change the errors returned to callers or sent to peers.
+When params or a result cannot be decoded, including by `util::json_cast` and
+`util::json_cast_params`, the error does not include the failing JSON input, but
+its parse reason can quote values from it. Applications should not log these
 errors using their ordinary `Debug` or `Display` representations unless they
 intend to record that content.
 
