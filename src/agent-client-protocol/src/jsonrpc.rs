@@ -1774,6 +1774,9 @@ impl<
         let transport_finish = transport_future
             .as_mut()
             .and_then(crate::ConnectionDriver::take_finish);
+        let eof_error_report = transport_future
+            .as_mut()
+            .and_then(|driver| driver.eof_error_report.take());
         let (transport_completion_tx, transport_completion_rx) = oneshot::channel();
         let transport_completion = transport_completion_rx
             .map(|result| {
@@ -1972,7 +1975,19 @@ impl<
                                 },
                                 connection.incoming_closed.clone(),
                             )
-                            .await?;
+                            .await;
+                            // A pending request can fail at EOF before its transport
+                            // driver has reported why the connection closed.
+                            if let Err(error) = &result
+                                && connection.is_incoming_closing()
+                                && let Some(report) = eof_error_report
+                                && report.applies_to(error)
+                            {
+                                // The close coordinator polls the background driver
+                                // once more before returning this foreground error.
+                                report.wait(error.clone()).await;
+                            }
+                            let result = result?;
                             let _ = foreground_done_tx.send(());
                             let drained = connection
                                 .drain_outgoing(transport_finish, wait_owned_transport)
@@ -7421,7 +7436,7 @@ where
         Self { outgoing, incoming }
     }
 
-    fn into_channel_transport(self) -> (Channel, crate::ConnectionDriver) {
+    pub(crate) fn into_channel_transport(self) -> (Channel, crate::ConnectionDriver) {
         let Self { outgoing, incoming } = self;
         let (channel_for_caller, channel_for_lines) = Channel::duplex();
         let Channel { mut rx, tx } = channel_for_lines;
@@ -7495,22 +7510,8 @@ where
     IncomingStream: futures::Stream<Item = std::io::Result<String>> + Send + 'static,
 {
     async fn connect_to(self, client: impl ConnectTo<R::Counterpart>) -> Result<(), crate::Error> {
-        let (channel, mut serve_self) = self.into_channel_transport();
-        let mut finish = serve_self
-            .take_finish()
-            .expect("built-in Lines transport supports explicit finishing");
-        let client_future = Box::pin(ConnectTo::<R>::connect_to(channel, client));
-
-        match futures::future::select(client_future, serve_self).await {
-            Either::Left((result, serve_self)) => {
-                result?;
-                // The local bridge has transferred all accepted client output.
-                // Finish the physical sink without waiting for remote read EOF.
-                finish.request();
-                serve_self.await
-            }
-            Either::Right((result, _)) => result,
-        }
+        let (channel, driver) = self.into_channel_transport();
+        driver.connect_line_transport::<R>(channel, client).await
     }
 
     fn into_channel_and_future(self) -> (Channel, Option<crate::ConnectionDriver>) {

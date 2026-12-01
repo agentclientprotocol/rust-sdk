@@ -246,6 +246,43 @@ impl ConnectTo<UntypedRole> for DrivenEndpoint {
     }
 }
 
+#[cfg(all(unix, feature = "process"))]
+#[tokio::test]
+async fn process_eof_respects_driver_error_mapping_and_bounds_the_wait() {
+    use agent_client_protocol::{AcpAgent, Client};
+
+    for pending_cleanup in [false, true] {
+        let agent = AcpAgent::from_args([
+            "/bin/sh",
+            "-c",
+            "read -r request; exec 1>&-; cat >/dev/null; exit 17",
+        ])
+        .unwrap();
+        let (channel, driver) = ConnectTo::<Client>::into_channel_and_future(agent);
+        let driver = driver.unwrap().map_future(move |work| async move {
+            let result = work.await;
+            if pending_cleanup {
+                future::pending::<()>().await;
+            }
+            result.map_err(|_| Error::internal_error().data("wrapped process error"))
+        });
+        let connection = UntypedRole
+            .builder()
+            .connect_with(DrivenEndpoint { channel, driver }, async |cx| {
+                cx.send_request(MyRequest {}).block_task().await
+            });
+        let error = tokio::time::timeout(TIMEOUT, connection)
+            .await
+            .expect("an EOF error must not wait for unrelated decorator cleanup")
+            .unwrap_err();
+        if pending_cleanup {
+            assert_connection_closed(&error, "myRequest");
+        } else {
+            assert_eq!(error, Error::internal_error().data("wrapped process error"));
+        }
+    }
+}
+
 fn assert_connection_closed(error: &Error, method: &str) {
     assert!(is_incoming_transport_closed(error));
     assert_eq!(error.message, "Incoming transport closed");

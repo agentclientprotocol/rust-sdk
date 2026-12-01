@@ -26,7 +26,7 @@
 //! }
 //! ```
 
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, Shared};
 use std::{
     fmt::Debug,
     future::Future,
@@ -57,6 +57,33 @@ impl FinishControl {
     }
 }
 
+pub(crate) type InputClosedSignal = Shared<futures::channel::oneshot::Receiver<()>>;
+
+/// Lets a caller that observed EOF wait for the process to report its exit.
+pub(crate) struct EofErrorReport {
+    error_tx: futures::channel::oneshot::Sender<crate::Error>,
+    input_closed: InputClosedSignal,
+    completion: BoxFuture<'static, ()>,
+}
+
+impl EofErrorReport {
+    pub(crate) fn applies_to(&self, error: &crate::Error) -> bool {
+        use futures::FutureExt as _;
+
+        // A client can propagate an EOF error from another connection.
+        // A completed or dropped stdout reader identifies this transport's closure.
+        crate::is_incoming_transport_closed(error)
+            && self.input_closed.clone().now_or_never().is_some()
+    }
+
+    pub(crate) async fn wait(self, error: crate::Error) {
+        drop(self.error_tx.send(error));
+        // The driver publishes the result, including any error mapping its
+        // caller installed. This notification does not own the process.
+        self.completion.await;
+    }
+}
+
 /// Drives owned endpoint work.
 ///
 /// A driver owns the endpoint: successful completion means no further
@@ -76,6 +103,7 @@ impl FinishControl {
 pub struct ConnectionDriver {
     future: BoxFuture<'static, Result<()>>,
     finish: Option<FinishControl>,
+    pub(crate) eof_error_report: Option<EofErrorReport>,
 }
 
 impl ConnectionDriver {
@@ -91,6 +119,7 @@ impl ConnectionDriver {
         Self {
             future: Box::pin(future),
             finish: None,
+            eof_error_report: None,
         }
     }
 
@@ -146,6 +175,7 @@ impl ConnectionDriver {
         Self {
             future: Box::pin(future),
             finish: Some(FinishControl::new(finish)),
+            eof_error_report: None,
         }
     }
 
@@ -178,7 +208,23 @@ impl ConnectionDriver {
         Self {
             future: Box::pin(map(self.future)),
             finish: self.finish,
+            eof_error_report: self.eof_error_report,
         }
+    }
+
+    #[cfg(all(feature = "process", not(target_family = "wasm")))]
+    pub(crate) fn with_eof_error_report(
+        mut self,
+        error_tx: futures::channel::oneshot::Sender<crate::Error>,
+        input_closed: InputClosedSignal,
+        completion: impl Future<Output = ()> + Send + 'static,
+    ) -> Self {
+        self.eof_error_report = Some(EofErrorReport {
+            error_tx,
+            input_closed,
+            completion: Box::pin(completion),
+        });
+        self
     }
 
     /// Request graceful completion, without waiting for it.
@@ -204,6 +250,40 @@ impl ConnectionDriver {
 
     pub(crate) fn take_finish(&mut self) -> Option<FinishControl> {
         self.finish.take()
+    }
+
+    /// Connect a line transport to its peer. Peer failures can end the
+    /// connection immediately, while successful completion drains accepted output.
+    pub(crate) async fn connect_line_transport<R: Role>(
+        mut self,
+        channel: Channel,
+        peer: impl ConnectTo<R::Counterpart>,
+    ) -> Result<()> {
+        use futures::future::{Either, select};
+
+        let mut finish = self
+            .take_finish()
+            .expect("the line transport supports finish");
+        let peer = Box::pin(ConnectTo::<R>::connect_to(channel, peer));
+        match select(peer, self).await {
+            Either::Left((Ok(()), driver)) => {
+                finish.request();
+                driver.await
+            }
+            Either::Left((Err(error), mut driver)) => {
+                if let Some(report) = driver.eof_error_report.take()
+                    && report.applies_to(&error)
+                {
+                    return crate::util::run_until(driver, async {
+                        report.wait(error.clone()).await;
+                        Err(error)
+                    })
+                    .await;
+                }
+                Err(error)
+            }
+            Either::Right((result, _)) => result,
+        }
     }
 }
 
