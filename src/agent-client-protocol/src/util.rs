@@ -114,8 +114,8 @@ pub(crate) fn redacted_json_line(line: &str) -> impl std::fmt::Display + '_ {
 /// # Errors
 ///
 /// Returns Parse error (`-32700`) if serialization or deserialization fails.
-/// Returned diagnostics can contain the input JSON and payload-bearing parse
-/// reasons. Treat them as sensitive, as with [`json_cast_params`].
+/// The error data does not echo the input, but the parse reason may include
+/// input values. Treat it as sensitive, as with [`json_cast_params`].
 pub fn json_cast<N, M>(params: N) -> Result<M, crate::Error>
 where
     N: serde::Serialize,
@@ -127,14 +127,12 @@ where
             "phase": "serialization"
         }))
     })?;
-    let m = serde_json::from_value(json.clone()).map_err(|e| {
+    serde_json::from_value(json).map_err(|e| {
         crate::Error::parse_error().data(serde_json::json!({
             "error": e.to_string(),
-            "json": json,
             "phase": "deserialization"
         }))
-    })?;
-    Ok(m)
+    })
 }
 
 /// Cast incoming request/notification params into a typed payload.
@@ -143,8 +141,8 @@ where
 ///
 /// Returns Internal error (`-32603`) if `params` cannot be serialized, or
 /// Invalid params (`-32602`) if the JSON cannot be decoded as `M`.
-/// Returned diagnostics include the input JSON and may include input values in
-/// the parse reason. Treat them as sensitive; the SDK redacts errors at WARN.
+/// The error data does not echo the params, but the parse reason may include
+/// input values. Treat it as sensitive; the SDK redacts errors at WARN.
 pub fn json_cast_params<N, M>(params: N) -> Result<M, crate::Error>
 where
     N: serde::Serialize,
@@ -156,14 +154,12 @@ where
             "phase": "serialization"
         }))
     })?;
-    let m = serde_json::from_value(json.clone()).map_err(|e| {
+    serde_json::from_value(json).map_err(|e| {
         crate::Error::invalid_params().data(serde_json::json!({
             "error": e.to_string(),
-            "json": json,
             "phase": "deserialization"
         }))
-    })?;
-    Ok(m)
+    })
 }
 
 /// An internal error (`-32603`) whose data is `message`.

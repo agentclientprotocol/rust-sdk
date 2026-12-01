@@ -121,11 +121,7 @@ macro_rules! impl_jsonrpc_message_enum {
                 params: &serde_json::Value,
             ) -> Result<Self, $crate::Error> {
                 <$enum>::from_method_and_params(method, params).map_err(|error| {
-                    $crate::schema::dispatch_error(
-                        error,
-                        params.clone(),
-                        $crate::Error::invalid_params,
-                    )
+                    $crate::schema::dispatch_error(error, $crate::Error::invalid_params)
                 })
             }
         }
@@ -165,8 +161,8 @@ macro_rules! impl_jsonrpc_response_enum {
             }
 
             fn from_json(method: &str, value: serde_json::Value) -> Result<Self, $crate::Error> {
-                <$enum>::from_method_and_result(method, value.clone()).map_err(|error| {
-                    $crate::schema::dispatch_error(error, value, $crate::Error::parse_error)
+                <$enum>::from_method_and_result(method, value).map_err(|error| {
+                    $crate::schema::dispatch_error(error, $crate::Error::parse_error)
                 })
             }
         }
@@ -177,7 +173,6 @@ macro_rules! impl_jsonrpc_response_enum {
 // or payload-bearing diagnostics into the schema's dispatch implementation.
 fn dispatch_error(
     error: agent_client_protocol_schema::MethodDispatchError,
-    payload: serde_json::Value,
     invalid_payload: fn() -> crate::Error,
 ) -> crate::Error {
     use agent_client_protocol_schema::MethodDispatchError;
@@ -187,7 +182,6 @@ fn dispatch_error(
         MethodDispatchError::InvalidPayload { source, .. } => {
             invalid_payload().data(serde_json::json!({
                 "error": source.to_string(),
-                "json": payload,
                 "phase": "deserialization",
             }))
         }
