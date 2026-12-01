@@ -508,7 +508,8 @@ impl Testy {
                     tool,
                     params,
                 } => Ok(
-                    match Box::pin(self.execute_tool_call(&session_id, &server, &tool, params))
+                    match self
+                        .execute_tool_call(&session_id, &server, &tool, params)
                         .await
                     {
                         Ok(result) => (format!("OK: {result}"), StopReason::EndTurn),
@@ -1353,7 +1354,7 @@ impl Testy {
         use rmcp::{
             ClientLifecycleMode, ClientServiceExt, ServiceExt,
             model::{ClientCapabilities, ClientConfig, Implementation, ProtocolVersion},
-            transport::{ConfigureCommandExt, TokioChildProcess},
+            transport::TokioChildProcess,
         };
         use tokio::process::Command;
 
@@ -1382,17 +1383,14 @@ impl Testy {
         match mcp_server {
             McpServer::Stdio(stdio) => {
                 self.run_until_session_cancelled(session_id, async move {
+                    let mut command = Command::new(&stdio.command);
+                    command.args(&stdio.args);
+                    for env_var in &stdio.env {
+                        command.env(&env_var.name, &env_var.value);
+                    }
+                    let transport = TokioChildProcess::new(command)?;
                     // Standalone stdio retains the ordinary initialize handshake.
-                    let mcp_client = ClientConfig::default()
-                        .serve(TokioChildProcess::new(
-                            Command::new(&stdio.command).configure(|cmd| {
-                                cmd.args(&stdio.args);
-                                for env_var in &stdio.env {
-                                    cmd.env(&env_var.name, &env_var.value);
-                                }
-                            }),
-                        )?)
-                        .await?;
+                    let mcp_client = Box::pin(ClientConfig::default().serve(transport)).await?;
 
                     operation(mcp_client).await
                 })
