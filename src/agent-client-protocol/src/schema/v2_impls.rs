@@ -78,8 +78,13 @@ macro_rules! impl_v2_jsonrpc_notification {
 impl_v2_jsonrpc_request!(v2::InitializeRequest, v2::InitializeResponse, "initialize");
 impl_v2_jsonrpc_request!(v2::LoginAuthRequest, v2::LoginAuthResponse, "auth/login");
 impl_v2_jsonrpc_request!(v2::LogoutAuthRequest, v2::LogoutAuthResponse, "auth/logout");
-#[cfg(feature = "unstable_auth_status")]
 impl_v2_jsonrpc_request!(v2::AuthStatusRequest, v2::AuthStatusResponse, "auth/status");
+#[cfg(feature = "unstable_quota")]
+impl_v2_jsonrpc_request!(
+    v2::QuotaStatusRequest,
+    v2::QuotaStatusResponse,
+    "quota/status"
+);
 #[cfg(feature = "unstable_llm_providers")]
 impl_v2_jsonrpc_request!(
     v2::ListProvidersRequest,
@@ -192,8 +197,9 @@ impl_v2_jsonrpc_request!(
 
 impl_v2_jsonrpc_notification!(v2::UpdateSessionNotification, "session/update");
 impl_v2_jsonrpc_notification!(v2::CompleteElicitationNotification, "elicitation/complete");
-#[cfg(feature = "unstable_auth_status")]
 impl_v2_jsonrpc_notification!(v2::AuthStatusUpdateNotification, "auth/status_update");
+#[cfg(feature = "unstable_quota")]
+impl_v2_jsonrpc_notification!(v2::QuotaStatusUpdateNotification, "quota/status_update");
 
 impl_jsonrpc_protocol_level_notification_enum!(v2::ProtocolLevelNotification);
 impl_jsonrpc_request_enum!(v2::ClientRequest);

@@ -37,7 +37,10 @@ methods, terminal creation, and provider configuration), keeping the names, and
 omit lines that are not valid JSON. Other TRACE events carry metadata only.
 
 Explicitly enabled TRACE logging still records terminal output, prompts, tool
-arguments, error responses, and any credentials outside `env`/`headers`. Treat
-these traces as private data and enable, store, and share them accordingly.
+arguments, error responses, and any credentials outside `env`/`headers`. It
+also records the `name`, `email`, and `organization` of the accounts in
+`auth/status` results and `auth/status_update` notifications, which the
+protocol asks clients not to log. Treat these traces as private data and
+enable, store, and share them accordingly.
 Application-provided logging callbacks, such as `AcpAgent::with_debug`, receive
 raw lines and are not redacted.
