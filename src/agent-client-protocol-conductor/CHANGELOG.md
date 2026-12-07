@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.7.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-conductor-v5.6.1...agent-client-protocol-conductor-v5.7.0) - 2026-12-07
+
+### Fixed
+
+- *(acp)* let proxy routers follow a v1 successor down to v1 ([#542](https://github.com/agentclientprotocol/rust-sdk/pull/542))
+- *(acp)* stop echoing undecodable JSON in error data ([#536](https://github.com/agentclientprotocol/rust-sdk/pull/536))
+
 ## [5.6.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-conductor-v5.5.1...agent-client-protocol-conductor-v5.6.0) - 2026-11-24
 
 ### Added

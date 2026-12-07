@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [5.7.0](https://github.com/agentclientprotocol/rust-sdk/compare/v5.6.1...v5.7.0) - 2026-12-07
+
+### Added
+
+- *(acp)* adopt schema 1.23.1 with stable auth status and unstable quota ([#551](https://github.com/agentclientprotocol/rust-sdk/pull/551))
+
+### Fixed
+
+- *(acp)* let proxy routers follow a v1 successor down to v1 ([#542](https://github.com/agentclientprotocol/rust-sdk/pull/542))
+- *(acp)* preserve stderr when an agent exits during initialization ([#540](https://github.com/agentclientprotocol/rust-sdk/pull/540))
+- *(acp)* stop echoing malformed lines in parse errors ([#538](https://github.com/agentclientprotocol/rust-sdk/pull/538))
+- *(acp)* stop echoing undecodable JSON in error data ([#536](https://github.com/agentclientprotocol/rust-sdk/pull/536))
+
+### Other
+
+- *(acp)* decode params and results without copying them ([#537](https://github.com/agentclientprotocol/rust-sdk/pull/537))
+- *(acp)* serialize raw messages without cloning ([#535](https://github.com/agentclientprotocol/rust-sdk/pull/535))
+
 ## [5.6.1](https://github.com/agentclientprotocol/rust-sdk/compare/v5.6.0...v5.6.1) - 2026-11-25
 
 ### Fixed

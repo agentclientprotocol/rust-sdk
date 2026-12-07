@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [5.7.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.6.1...agent-client-protocol-http-v5.7.0) - 2026-12-07
+
+### Fixed
+
+- *(acp)* stop echoing malformed lines in parse errors ([#538](https://github.com/agentclientprotocol/rust-sdk/pull/538))
+
 ## [5.5.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.4.0...agent-client-protocol-http-v5.5.0) - 2026-11-21
 
 ### Other

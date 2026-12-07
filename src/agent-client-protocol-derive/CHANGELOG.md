@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.7.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-derive-v5.6.1...agent-client-protocol-derive-v5.7.0) - 2026-12-07
+
+### Other
+
+- *(acp)* decode params and results without copying them ([#537](https://github.com/agentclientprotocol/rust-sdk/pull/537))
+
 ## [5.0.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-derive-v3.6.0...agent-client-protocol-derive-v5.0.0) - 2026-11-02
 
 ### Fixed
