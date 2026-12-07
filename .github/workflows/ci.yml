@@ -129,7 +129,7 @@ jobs:
         run: cargo +stable doc -p agent-client-protocol --lib --target wasm32-wasip2 --all-features --no-deps --locked
 
       - name: Install just
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: just
 
@@ -166,7 +166,7 @@ jobs:
           toolchain: stable
 
       - name: Install cargo-hack
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-hack
 
