@@ -226,6 +226,8 @@ skip = [
     { name = "syn", version = "=2.0.119", reason = "Transitive proc macros, including tracing-attributes, still require syn 2; the workspace uses syn 3." },
     { name = "tower-http", version = "=0.6.11", reason = "Reqwest 0.13 uses tower-http 0.6; the workspace uses 0.7." },
     { name = "tungstenite", version = "=0.29.0", reason = "Axum 0.8 uses tokio-tungstenite 0.29; async-tungstenite 0.35 uses tungstenite 0.30." },
+    { name = "windows-link", version = "=0.2.1", reason = "Windows-sys 0.61, chrono, and windows-core use windows-link 0.2; windows-sys 0.101 uses windows-link 0.101." },
+    { name = "windows-sys", version = "=0.61.2", reason = "Tokio, mio, socket2, async-io, and rustix still cap windows-sys below 0.62; polling 3.12 and the workspace use 0.101." },
 ]
 # Similarly to `skip` allows you to skip certain crates during duplicate
 # detection. Unlike skip, it also includes the entire tree of transitive
