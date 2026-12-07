@@ -888,7 +888,11 @@ mod imp {
                 // Only a client's own handshake, sent by `send_initialize`,
                 // has a caller that can fall back. A proxy relays its
                 // successor's outcome: it initialized its successor with its
-                // own selected version, and cannot relay a lower one.
+                // own selected version, and cannot relay a lower one. A
+                // `ProxyProtocolRouter` that also has a v1 implementation
+                // usually catches this case first and switches to v1, so a
+                // lower version reaches here only when the router cannot
+                // switch.
                 #[cfg(feature = "unstable_protocol_v2")]
                 if accepts_lower_version
                     && mode.initialization_role == InitializationRole::Initiator

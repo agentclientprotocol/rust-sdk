@@ -9,8 +9,8 @@ use std::sync::{
 };
 
 use agent_client_protocol::{
-    ByteStreams, Channel, Client, Conductor, ConnectTo, Error, Proxy, ProxyProtocolRouter,
-    RawJsonRpcMessage, RawJsonRpcResponse, TransportFrame,
+    Agent, ByteStreams, Channel, Client, Conductor, ConnectTo, Error, Proxy, ProxyProtocolRouter,
+    RawJsonRpcMessage, RawJsonRpcResponse, TransportFrame, UntypedMessage,
 };
 use agent_client_protocol::{schema::ProtocolVersion, v1::schema as v1, v2::schema as v2};
 use futures::StreamExt as _;
@@ -468,4 +468,186 @@ async fn answers_malformed_frames_before_proxy_initialize_and_keeps_reading() ->
         .map_err(Error::into_internal_error)?;
     router_task.await.map_err(Error::into_internal_error)??;
     Ok(())
+}
+
+/// A v2 proxy implementation that forwards `initialize` to its successor. If
+/// `ping_client_first` is set, it first sends its client a `_test/ping`
+/// request without waiting for the answer.
+fn forwarding_v2_proxy(ping_client_first: bool) -> impl ConnectTo<Conductor> {
+    Proxy.v2().on_receive_request_from(
+        Client,
+        async move |request: v2::InitializeProxyRequest,
+                    responder,
+                    cx: agent_client_protocol::v2::ConnectionTo<Conductor>| {
+            if ping_client_first {
+                cx.send_request_to(
+                    Client,
+                    UntypedMessage::new("_test/ping", serde_json::json!({}))?,
+                )
+                .on_receiving_result(async |_result| Ok(()))?;
+            }
+            cx.send_request_to(Agent, request.initialize)
+                .map(|response| Ok(response.into()))
+                .forward_response_to(responder)
+        },
+        agent_client_protocol::on_receive_request!(),
+    )
+}
+
+/// The ID of the `proxy/initialize` request [`WireConductor`] sends.
+const PROXY_INITIALIZE: RawJsonRpcId = RawJsonRpcId::Number(1);
+
+/// The conductor side of a proxy router's connection, driven by the test. It
+/// starts by sending `proxy/initialize` for v2.
+struct WireConductor {
+    rx: futures::channel::mpsc::UnboundedReceiver<TransportFrame>,
+    tx: futures::channel::mpsc::UnboundedSender<TransportFrame>,
+    task: tokio::task::JoinHandle<Result<(), Error>>,
+}
+
+impl WireConductor {
+    fn start(router: impl ConnectTo<Conductor>) -> Result<Self, Error> {
+        let (Channel { rx, tx, .. }, future) =
+            ConnectTo::<Conductor>::into_channel_and_future(router);
+        let task = tokio::spawn(future.expect("proxy router owns a connection driver"));
+        let conductor = Self { rx, tx, task };
+        conductor.send(RawJsonRpcMessage::request(
+            "proxy/initialize".into(),
+            serde_json::to_value(v2_proxy_initialize(ProtocolVersion::V2))
+                .map_err(Error::into_internal_error)?,
+            PROXY_INITIALIZE,
+        )?)?;
+        Ok(conductor)
+    }
+
+    fn send(&self, message: RawJsonRpcMessage) -> Result<(), Error> {
+        self.tx
+            .unbounded_send(TransportFrame::Single(message))
+            .map_err(Error::into_internal_error)
+    }
+
+    /// Read messages until `select` returns `Some`.
+    async fn recv<T>(
+        &mut self,
+        mut select: impl FnMut(RawJsonRpcMessage) -> Option<T>,
+    ) -> Result<T, Error> {
+        loop {
+            let frame = tokio::time::timeout(std::time::Duration::from_secs(2), self.rx.next())
+                .await
+                .map_err(|_| Error::internal_error().data("timed out waiting for a message"))?
+                .ok_or_else(|| Error::internal_error().data("proxy router closed"))?;
+            if let TransportFrame::Single(message) = frame
+                && let Some(selected) = select(message)
+            {
+                return Ok(selected);
+            }
+        }
+    }
+
+    /// The ID of the next `method` request from the router.
+    async fn request(&mut self, method: &str) -> Result<RawJsonRpcId, Error> {
+        self.recv(|message| match message {
+            RawJsonRpcMessage::Request(request) if &*request.method == method => Some(request.id),
+            _ => None,
+        })
+        .await
+    }
+
+    /// The router's answer to `proxy/initialize`.
+    async fn initialize_response(&mut self) -> Result<Result<Value, Error>, Error> {
+        self.recv(|message| match message {
+            RawJsonRpcMessage::Response(RawJsonRpcResponse::Result { id, result })
+                if id == PROXY_INITIALIZE =>
+            {
+                Some(Ok(result))
+            }
+            RawJsonRpcMessage::Response(RawJsonRpcResponse::Error { id, error })
+                if id == PROXY_INITIALIZE =>
+            {
+                Some(Err(error.into_acp_error()))
+            }
+            _ => None,
+        })
+        .await
+    }
+
+    async fn finish(self) -> Result<(), Error> {
+        drop(self.tx);
+        drop(self.rx);
+        self.task.await.map_err(Error::into_internal_error)?
+    }
+}
+
+fn v1_initialize_response() -> Result<Value, Error> {
+    serde_json::to_value(v1::InitializeResponse::new(ProtocolVersion::V1))
+        .map_err(Error::into_internal_error)
+}
+
+/// The router switches to its v1 implementation only when nothing else is in
+/// flight. While the v2 implementation's `_test/ping` request is unanswered,
+/// the successor's v1 answer goes to the v2 implementation, which rejects it
+/// as it would without the router. Once the ping is answered, the router
+/// switches, and the v1 implementation answers `proxy/initialize`.
+#[tokio::test(flavor = "current_thread")]
+async fn switches_to_v1_only_when_nothing_else_is_in_flight() -> Result<(), Error> {
+    for answer_ping in [false, true] {
+        let v1_hits = Arc::new(AtomicUsize::new(0));
+        let mut conductor = WireConductor::start(
+            Proxy
+                .protocol_router()
+                .with_v1(v1_proxy(Arc::clone(&v1_hits)))
+                .with_v2(forwarding_v2_proxy(true)),
+        )?;
+        let ping = conductor.request("_test/ping").await?;
+        let forwarded = conductor.request("proxy/successor").await?;
+        if answer_ping {
+            conductor.send(RawJsonRpcMessage::response(ping, Ok(serde_json::json!({}))))?;
+        }
+        conductor.send(RawJsonRpcMessage::response(
+            forwarded,
+            Ok(v1_initialize_response()?),
+        ))?;
+
+        let response = conductor.initialize_response().await?;
+        if answer_ping {
+            let response = response?;
+            assert_eq!(response["protocolVersion"], 1, "{response}");
+            assert_eq!(v1_hits.load(Ordering::SeqCst), 1);
+        } else {
+            let error = response.expect_err("the v2 implementation cannot continue at v1");
+            assert!(error.to_string().contains("peer negotiated 1"), "{error:?}");
+            assert_eq!(v1_hits.load(Ordering::SeqCst), 0);
+        }
+        conductor.finish().await?;
+    }
+    Ok(())
+}
+
+/// If the conductor cancels `proxy/initialize` before the successor answers,
+/// the router keeps the v2 implementation, which handles the cancellation.
+#[tokio::test(flavor = "current_thread")]
+async fn cancelled_proxy_initialize_keeps_the_v2_implementation() -> Result<(), Error> {
+    let v1_hits = Arc::new(AtomicUsize::new(0));
+    let mut conductor = WireConductor::start(
+        Proxy
+            .protocol_router()
+            .with_v1(v1_proxy(Arc::clone(&v1_hits)))
+            .with_v2(forwarding_v2_proxy(false)),
+    )?;
+    let forwarded = conductor.request("proxy/successor").await?;
+    conductor.send(RawJsonRpcMessage::notification(
+        "$/cancel_request".into(),
+        serde_json::json!({ "requestId": 1 }),
+    )?)?;
+    conductor.send(RawJsonRpcMessage::response(
+        forwarded,
+        Ok(v1_initialize_response()?),
+    ))?;
+
+    conductor
+        .initialize_response()
+        .await?
+        .expect_err("the v2 implementation cannot continue at v1");
+    assert_eq!(v1_hits.load(Ordering::SeqCst), 0);
+    conductor.finish().await
 }

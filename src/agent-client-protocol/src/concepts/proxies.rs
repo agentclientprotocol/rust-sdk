@@ -27,7 +27,10 @@
 //! behind one `ConnectTo<Conductor>` component. Like `Agent.protocol_router()`,
 //! it selects the highest configured version at or below the one
 //! `proxy/initialize` requests, and performs no cross-version conversion of
-//! later traffic.
+//! later traffic. If the successor answers the v2 implementation's
+//! `initialize` with v1, as a v1-only agent does, the router can switch to
+//! its v1 implementation, so the chain still reaches that agent.
+//! `Proxy::protocol_router` lists when it switches.
 //!
 //! Low-level infrastructure implementing custom raw version routing can use
 //! `Builder::new(Proxy)`, which applies no protocol-version guard. It is an

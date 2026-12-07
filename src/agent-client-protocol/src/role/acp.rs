@@ -1145,6 +1145,34 @@ impl RunningProtocolPeer {
         }
     }
 
+    /// Read the next frame without consuming the peer.
+    ///
+    /// Unlike [`Self::next_frame`], this leaves the peer and its driver in
+    /// place when the peer's output ends, so the caller can still pass the
+    /// peer to [`pipe_protocol_peers_until_done`] to finish it.
+    ///
+    /// This is cancel safe. Dropping the future before it completes loses no
+    /// frame, and the driver keeps its progress.
+    async fn recv_frame(&mut self) -> Result<Option<TransportFrame>, crate::Error> {
+        let Self { rx, driver, .. } = self;
+        let ProtocolPeerDriver::Active(future) = driver else {
+            return Ok(rx.next().await);
+        };
+
+        // As in `next_frame`, poll the driver first so that its error is
+        // reported even when a frame is also ready.
+        match future::select(&mut *future, Box::pin(rx.next())).await {
+            future::Either::Right((frame, _)) => Ok(frame),
+            future::Either::Left((result, _)) => {
+                result?;
+                let finish = future.take_finish();
+                *driver = ProtocolPeerDriver::Completed { finish };
+                rx.close();
+                Ok(rx.next().await)
+            }
+        }
+    }
+
     async fn next_message(self) -> Result<Option<(RawJsonRpcMessage, Self)>, crate::Error> {
         let Some((frame, peer)) = self.next_frame().await? else {
             return Ok(None);
@@ -1517,6 +1545,36 @@ impl Proxy {
     /// version is handed over in the complete, unchanged initial transport
     /// frame. The router does not convert later messages.
     ///
+    /// When both implementations are configured, the router also follows a
+    /// successor that supports only v1. It starts the v2 implementation, and
+    /// if the successor answers its `initialize` with v1, as a v1-only agent
+    /// does, the router switches to the v1 implementation for the rest of
+    /// the connection. The chain and the client then continue at v1. The
+    /// router switches only when:
+    ///
+    /// - the v2 implementation forwarded `initialize` for v2 or newer before
+    ///   answering anything,
+    /// - the successor answered that `initialize` successfully with v1, and
+    /// - nothing else is in flight. The conductor has sent the v2
+    ///   implementation only `proxy/initialize` and answers to its requests,
+    ///   and the v2 implementation has no other request waiting for an
+    ///   answer.
+    ///
+    /// Otherwise the v2 implementation keeps the connection and receives the
+    /// successor's response, as it would without the router.
+    ///
+    /// After switching, the v1 implementation receives the `proxy/initialize`
+    /// request converted to v1. The successor is already initialized, and v1
+    /// does not allow repeating `initialize`, so the router answers the first
+    /// `initialize` the v1 implementation forwards itself. If that request
+    /// matches the one the successor answered, the router returns the
+    /// successor's response. If it differs, for example because the v1
+    /// implementation adds a field the v2 implementation did not, the router
+    /// returns `-32600` (Invalid request). The comparison assumes the
+    /// successor reads a v2 `initialize` the way this SDK's v1 agents do.
+    /// [`Client::protocol_connector`] makes the same assumption when it keeps
+    /// a connection after the agent selects v1.
+    ///
     /// Requires the `unstable_protocol_v2` crate feature while protocol v2
     /// stabilizes.
     #[cfg(feature = "unstable_protocol_v2")]
@@ -1531,7 +1589,9 @@ impl Proxy {
 /// Use [`Proxy::protocol_router`] to start the builder, then add stable-v1 and
 /// draft-v2 proxy implementations independently. Like [`AgentProtocolRouter`],
 /// it selects the highest configured version at or below the one
-/// `proxy/initialize` requests.
+/// `proxy/initialize` requests. When both implementations are configured and
+/// the successor selects v1, the router can switch to its v1 implementation.
+/// See [`Proxy::protocol_router`] for when it does.
 ///
 /// The `with_v1` and `with_v2` slots take any `ConnectTo<Conductor>`; nothing checks that an
 /// implementation speaks the slot's version. Put a `.v1()` implementation in
@@ -1567,6 +1627,9 @@ impl ProxyProtocolRouter {
 }
 
 #[cfg(feature = "unstable_protocol_v2")]
+mod v1_fallback;
+
+#[cfg(feature = "unstable_protocol_v2")]
 impl ConnectTo<Conductor> for ProxyProtocolRouter {
     async fn connect_to(self, conductor: impl ConnectTo<Proxy>) -> Result<(), crate::Error> {
         let supported = SupportedProtocols {
@@ -1579,23 +1642,25 @@ impl ConnectTo<Conductor> for ProxyProtocolRouter {
         else {
             return Ok(());
         };
-        let proxy = selected
-            .take_proxy(self)
-            .expect("the router only selects a configured implementation");
 
-        let proxy = RunningProtocolPeer::new(proxy);
-        proxy.send_frame(first_frame)?;
+        let (conductor, proxy) = match (selected, self.v1, self.v2) {
+            // The successor may answer with v1, which only the v1
+            // implementation can continue with.
+            (SelectedProtocol::V2, Some(v1), Some(v2)) => {
+                v1_fallback::start_proxy(conductor, first_frame, v2, v1).await?
+            }
+            (selected, v1, v2) => {
+                let proxy = match selected {
+                    SelectedProtocol::V1 => v1,
+                    SelectedProtocol::V2 => v2,
+                }
+                .expect("the router only selects a configured implementation");
+                let proxy = RunningProtocolPeer::new(proxy);
+                proxy.send_frame(first_frame)?;
+                (conductor, proxy)
+            }
+        };
         pipe_protocol_peers_until_done(conductor, proxy).await
-    }
-}
-
-#[cfg(feature = "unstable_protocol_v2")]
-impl SelectedProtocol {
-    fn take_proxy(self, proxy: ProxyProtocolRouter) -> Option<DynConnectTo<Conductor>> {
-        match self {
-            Self::V1 => proxy.v1,
-            Self::V2 => proxy.v2,
-        }
     }
 }
 

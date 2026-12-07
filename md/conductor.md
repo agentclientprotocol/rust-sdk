@@ -97,10 +97,13 @@ answers a request for v2 or newer as v1 and initializes its successor with v1,
 and a v2 proxy keeps what parses under v2 for a newer request and rejects a
 request below v2 with `-32022`. So a proxy that supports only a lower version
 narrows the rest of the chain to that version, and the `initialize` response
-the client receives carries the version every component accepted. A component
-that cannot accept the narrowed version, such as a v2-only agent behind a
-v1-only proxy, or a v2-only proxy whose successor answers with v1, rejects the
-initialization, and the client sees that error.
+the client receives carries the version every component accepted. A v1-only
+agent narrows the chain the same way by answering with v1. A
+`Proxy.protocol_router()` with both a v1 and a v2 implementation follows it by
+switching to its v1 implementation, and the protocol v2 chapter lists when it
+does. A component that cannot accept the narrowed version, such as a v2-only
+agent behind a v1-only proxy or a v2-only proxy in front of a v1-only agent,
+rejects the initialization, and the client sees that error.
 
 The command-line component provider, `AgentOnly`, `ProxiesAndAgent`, and static
 proxy vectors use their components for every version, so each supplied
