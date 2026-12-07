@@ -85,7 +85,7 @@ shell-words = "1.1"
 strip-ansi-escapes = "0.2"
 tower = { version = "0.5", features = ["util"] }
 tower-http = "0.7"
-windows-sys = "0.61"
+windows-sys = "0.101"
 
 
 # Proc macros
