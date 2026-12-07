@@ -512,3 +512,86 @@ async fn closing_subscription_stream_cancels_only_its_native_request()
         },
     ).await
 }
+
+/// The polyfill serves v1 and v2 through a proxy router. A client that
+/// supports both versions reaches a v1-only agent behind it, because the
+/// polyfill follows the agent down to v1 instead of rejecting the agent's v1
+/// `initialize` response. The client sees v1 and falls back to its v1
+/// implementation.
+#[tokio::test]
+async fn client_reaches_a_v1_only_agent_through_the_polyfill()
+-> Result<(), agent_client_protocol::Error> {
+    use agent_client_protocol::v1::schema as v1;
+
+    struct V1Client;
+
+    impl ConnectTo<Agent> for V1Client {
+        async fn connect_to(
+            self,
+            agent: impl ConnectTo<Client>,
+        ) -> Result<(), agent_client_protocol::Error> {
+            Client
+                .v1()
+                .connect_with(agent, async move |cx| {
+                    let initialize = cx
+                        .send_request(v1::InitializeRequest::new(ProtocolVersion::V1))
+                        .block_task()
+                        .await?;
+                    assert_eq!(initialize.protocol_version, ProtocolVersion::V1);
+                    let session = cx
+                        .send_request(v1::NewSessionRequest::new("/tmp"))
+                        .block_task()
+                        .await?;
+                    assert_eq!(session.session_id.0.as_ref(), "v1-session");
+                    Ok(())
+                })
+                .await
+        }
+    }
+
+    struct V2Client;
+
+    impl ConnectTo<Agent> for V2Client {
+        async fn connect_to(
+            self,
+            agent: impl ConnectTo<Client>,
+        ) -> Result<(), agent_client_protocol::Error> {
+            Client
+                .v2()
+                .connect_with(agent, async move |cx| {
+                    let initialize = cx.send_request(initialize()).block_task().await;
+                    panic!("the connector must take over the v1 response: {initialize:?}");
+                })
+                .await
+        }
+    }
+
+    let v1_agent = || {
+        Agent
+            .v1()
+            .on_receive_request(
+                async |_request: v1::InitializeRequest, responder, _cx| {
+                    responder.respond(v1::InitializeResponse::new(ProtocolVersion::V1))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async |_request: v1::NewSessionRequest, responder, _cx| {
+                    responder.respond(v1::NewSessionResponse::new("v1-session"))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+    };
+
+    Client
+        .protocol_connector()
+        .with_v1(|| V1Client)
+        .with_v2(|| V2Client)
+        .connect_to(move || {
+            ConductorImpl::new_agent(
+                "v2-mcp-test-conductor",
+                ProxiesAndAgent::new(v1_agent()).proxy(McpOverAcpPolyfill::http()),
+            )
+        })
+        .await
+}

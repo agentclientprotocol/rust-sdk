@@ -355,6 +355,33 @@ v1, which negotiates it as it would alone. It hands over the complete,
 unchanged initial transport frame for a request for exactly the selected
 version and does not convert later traffic.
 
+When both implementations are configured, the router also follows a
+successor that supports only v1. It starts the v2 implementation, and if the
+successor answers its `initialize` with v1, as a v1-only agent does, the router
+switches to the v1 implementation for the rest of the connection. The chain and
+the client then continue at v1. The router switches only when:
+
+- the v2 implementation forwarded `initialize` for v2 or newer before answering
+  anything,
+- the successor answered that `initialize` successfully with v1, and
+- nothing else is in flight. The conductor has sent the v2 implementation only
+  `proxy/initialize` and answers to its requests, and the v2 implementation has
+  no other request waiting for an answer.
+
+Otherwise the v2 implementation keeps the connection and receives the
+successor's response. A v2-only proxy cannot continue at v1, so it rejects a v1
+response.
+
+After switching, the v1 implementation receives the `proxy/initialize` request
+converted to v1. The successor is already initialized, and v1 does not allow
+repeating `initialize`, so the router answers the first `initialize` the v1
+implementation forwards itself. If that request matches the one the successor
+answered, the router returns the successor's response. If it differs, the router
+returns `-32600` (Invalid request). The comparison assumes the successor reads a
+v2 `initialize` the way the SDK's v1 agents do, which
+`Client.protocol_connector()` also assumes when it keeps a connection after the
+agent selects v1.
+
 Components implementing their own raw version selector can use
 `Builder::new(Proxy)` and keep protocol-neutral `ConnectionTo` callbacks.
 `Builder::new` applies no protocol-version guard, so it is not a substitute
@@ -393,9 +420,12 @@ The conductor's selection is the highest version the chain may speak, and it
 forwards the request at that version. Because each proxy negotiates like an
 agent, a proxy that supports only a lower version initializes the rest of the
 chain with that version, and the `initialize` response that reaches the client
-carries the version every component accepted. A component that cannot accept
-it, such as a v2-only agent behind a v1-only proxy, rejects the
-initialization, and the client sees the error.
+carries the version every component accepted. A v1-only agent answers every
+`initialize` with v1, which lowers the chain the same way, and a proxy router
+with a v1 implementation follows it as described above. A component that cannot accept
+the lower version, such as a v2-only agent behind a v1-only proxy or a v2-only
+proxy in front of a v1-only agent, rejects the initialization, and the client
+sees the error.
 
 Proxy implementations use the schema crate's
 `agent_client_protocol::v2::schema::InitializeProxyRequest`. Its response is

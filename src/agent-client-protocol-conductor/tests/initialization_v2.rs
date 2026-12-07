@@ -1553,3 +1553,353 @@ async fn v1_only_proxy_before_a_v2_only_agent_rejects_the_chain() -> Result<(), 
     )
     .await
 }
+
+/// A v1-only agent that counts its initializations.
+fn v1_only_agent(initializations: Arc<AtomicUsize>) -> impl ConnectTo<Client> {
+    Agent
+        .v1()
+        .on_receive_request(
+            async move |request: v1::InitializeRequest, responder, _cx| {
+                initializations.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(request.protocol_version, ProtocolVersion::V1);
+                responder.respond(v1::InitializeResponse::new(ProtocolVersion::V1))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async |_request: v1::NewSessionRequest, responder, _cx| {
+                responder.respond(v1::NewSessionResponse::new("v1-session"))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+}
+
+/// How often each implementation of [`forwarding_proxy_router`] handled a
+/// request.
+#[derive(Default)]
+struct RouterHits {
+    v1_initialize: AtomicUsize,
+    v1_session_new: AtomicUsize,
+    v2_initialize: AtomicUsize,
+}
+
+impl RouterHits {
+    /// Assert that each implementation handled `proxy/initialize` once, and
+    /// that the v1 implementation handled `sessions` `session/new` requests.
+    fn assert_switched_to_v1(&self, sessions: usize) {
+        assert_eq!(self.v2_initialize.load(Ordering::SeqCst), 1);
+        assert_eq!(self.v1_initialize.load(Ordering::SeqCst), 1);
+        assert_eq!(self.v1_session_new.load(Ordering::SeqCst), sessions);
+    }
+}
+
+/// How the v1 implementation of [`forwarding_proxy_router`] forwards
+/// `initialize`.
+#[derive(Debug, Clone, Copy)]
+enum V1Forward {
+    /// The request it received, serialized through the typed schema.
+    Unchanged,
+    /// The request it received, after sending its successor a notification.
+    AfterNotification,
+    /// With `_meta` that the v2 implementation does not add.
+    WithMeta,
+    /// With a top-level field the v1 schema does not define.
+    WithUnknownField,
+}
+
+/// A proxy router whose v1 and v2 implementations both forward `initialize`
+/// to the agent. `v1_forward` controls how the v1 implementation does it.
+fn forwarding_proxy_router(
+    hits: Arc<RouterHits>,
+    v1_forward: V1Forward,
+) -> impl ConnectTo<Conductor> {
+    let v1_initialize = Arc::clone(&hits);
+    let v1_session_new = Arc::clone(&hits);
+    let v1_proxy = Proxy
+        .v1()
+        .name("v1-forwarding-proxy")
+        .on_receive_request_from(
+            Client,
+            async move |request: v1::InitializeProxyRequest, responder, cx| {
+                v1_initialize.v1_initialize.fetch_add(1, Ordering::SeqCst);
+                let mut params = serde_json::to_value(&request.initialize)
+                    .map_err(Error::into_internal_error)?;
+                match v1_forward {
+                    V1Forward::Unchanged => {}
+                    V1Forward::AfterNotification => cx.send_notification_to(
+                        Agent,
+                        UntypedMessage::new("_test/before_initialize", serde_json::json!({}))?,
+                    )?,
+                    V1Forward::WithMeta => params["_meta"] = serde_json::json!({ "v1-only": true }),
+                    V1Forward::WithUnknownField => params["_v1OnlyField"] = serde_json::json!(true),
+                }
+                cx.send_request_to(Agent, UntypedMessage::new("initialize", params)?)
+                    .map(|response| {
+                        serde_json::from_value::<v1::InitializeProxyResponse>(response)
+                            .map_err(Error::into_internal_error)
+                    })
+                    .forward_response_to(responder)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request_from(
+            Client,
+            async move |request: v1::NewSessionRequest, responder, cx| {
+                v1_session_new.v1_session_new.fetch_add(1, Ordering::SeqCst);
+                cx.send_request_to(Agent, request)
+                    .forward_response_to(responder)
+            },
+            agent_client_protocol::on_receive_request!(),
+        );
+    let v2_proxy = Proxy
+        .v2()
+        .name("v2-forwarding-proxy")
+        .on_receive_request_from(
+            Client,
+            async move |request: v2::InitializeProxyRequest,
+                        responder,
+                        cx: agent_client_protocol::v2::ConnectionTo<Conductor>| {
+                hits.v2_initialize.fetch_add(1, Ordering::SeqCst);
+                cx.send_request_to(Agent, request.initialize)
+                    .map(|response| Ok(response.into()))
+                    .forward_response_to(responder)
+            },
+            agent_client_protocol::on_receive_request!(),
+        );
+    Proxy.protocol_router().with_v1(v1_proxy).with_v2(v2_proxy)
+}
+
+/// A v2 client reaches a v1-only agent through a proxy router with v1 and v2
+/// implementations. The router starts its v2 implementation, sees the agent
+/// answer with v1, and switches to its v1 implementation. The client
+/// receives a v1 `initialize` response and keeps using the connection at v1.
+/// The agent is initialized only once, because the router answers the v1
+/// implementation's `initialize` with the response the agent already sent.
+/// The same holds when the router runs inside a nested conductor.
+#[tokio::test]
+async fn proxy_router_follows_a_v1_only_agent_down_to_v1() -> Result<(), Error> {
+    for nested in [false, true] {
+        let hits = Arc::new(RouterHits::default());
+        let agent_initializations = Arc::new(AtomicUsize::new(0));
+        let agent = v1_only_agent(Arc::clone(&agent_initializations));
+        let router = forwarding_proxy_router(Arc::clone(&hits), V1Forward::Unchanged);
+        let components = if nested {
+            ProxiesAndAgent::new(agent).proxy(ConductorImpl::new_proxy(
+                "nested-conductor",
+                vec![DynConnectTo::<Conductor>::new(router)],
+            ))
+        } else {
+            ProxiesAndAgent::new(agent).proxy(router)
+        };
+
+        run_raw_client_with_conductor(components, async move |cx| {
+            let response = cx
+                .send_request(UntypedMessage::new(
+                    "initialize",
+                    serde_json::to_value(initialize_request())
+                        .map_err(Error::into_internal_error)?,
+                )?)
+                .block_task()
+                .await?;
+            assert_eq!(response["protocolVersion"], 1, "{response}");
+
+            let response = cx
+                .send_request(UntypedMessage::new(
+                    "session/new",
+                    serde_json::json!({ "cwd": "/tmp", "mcpServers": [] }),
+                )?)
+                .block_task()
+                .await?;
+            assert_eq!(response["sessionId"], "v1-session", "{response}");
+            Ok(())
+        })
+        .await?;
+
+        assert_eq!(
+            agent_initializations.load(Ordering::SeqCst),
+            1,
+            "nested: {nested}"
+        );
+        hits.assert_switched_to_v1(1);
+    }
+    Ok(())
+}
+
+/// If the router's v1 implementation forwards a different `initialize` than
+/// the one the agent already answered, for example with extra `_meta` or
+/// with a field the v1 schema does not define, the router answers it with an
+/// error rather than initializing the agent a second time.
+#[tokio::test]
+async fn proxy_router_rejects_a_different_v1_initialize_after_the_agent_answered()
+-> Result<(), Error> {
+    for v1_forward in [V1Forward::WithMeta, V1Forward::WithUnknownField] {
+        let hits = Arc::new(RouterHits::default());
+        let agent_initializations = Arc::new(AtomicUsize::new(0));
+        let components = ProxiesAndAgent::new(v1_only_agent(Arc::clone(&agent_initializations)))
+            .proxy(forwarding_proxy_router(Arc::clone(&hits), v1_forward));
+
+        run_raw_client_with_conductor(components, async move |cx| {
+            let error = cx
+                .send_request(UntypedMessage::new(
+                    "initialize",
+                    serde_json::to_value(initialize_request())
+                        .map_err(Error::into_internal_error)?,
+                )?)
+                .block_task()
+                .await
+                .expect_err("the agent already answered a different request");
+            assert_eq!(i32::from(error.code), -32600, "{v1_forward:?}: {error:?}");
+            assert!(
+                error.to_string().contains("different `initialize` request"),
+                "{v1_forward:?}: {error:?}"
+            );
+            Ok(())
+        })
+        .await?;
+
+        assert_eq!(
+            agent_initializations.load(Ordering::SeqCst),
+            1,
+            "{v1_forward:?}"
+        );
+        hits.assert_switched_to_v1(0);
+    }
+    Ok(())
+}
+
+/// The router keeps relaying while the v1 implementation initializes. A v1
+/// implementation that messages the agent before forwarding `initialize`
+/// still has that `initialize` answered by the router, so the agent is
+/// initialized only once.
+#[tokio::test]
+async fn proxy_router_answers_v1_initialize_forwarded_after_other_messages() -> Result<(), Error> {
+    let hits = Arc::new(RouterHits::default());
+    let agent_initializations = Arc::new(AtomicUsize::new(0));
+    let components = ProxiesAndAgent::new(v1_only_agent(Arc::clone(&agent_initializations))).proxy(
+        forwarding_proxy_router(Arc::clone(&hits), V1Forward::AfterNotification),
+    );
+
+    run_raw_client_with_conductor(components, async move |cx| {
+        let response = cx
+            .send_request(UntypedMessage::new(
+                "initialize",
+                serde_json::to_value(initialize_request()).map_err(Error::into_internal_error)?,
+            )?)
+            .block_task()
+            .await?;
+        assert_eq!(response["protocolVersion"], 1, "{response}");
+        Ok(())
+    })
+    .await?;
+
+    assert_eq!(agent_initializations.load(Ordering::SeqCst), 1);
+    hits.assert_switched_to_v1(0);
+    Ok(())
+}
+
+/// A router keeps a v2 implementation that already lowers its successor to
+/// v1. Here the v2 implementation is a nested conductor with a v1-only
+/// proxy, which forwards `initialize` for v1 and relays the agent's v1
+/// response.
+#[tokio::test]
+async fn proxy_router_keeps_a_v2_implementation_that_forwards_v1() -> Result<(), Error> {
+    let hits = Arc::new(RouterHits::default());
+    let agent_initializations = Arc::new(AtomicUsize::new(0));
+    let v1_proxy = forwarding_proxy_router(Arc::clone(&hits), V1Forward::Unchanged);
+    let router = Proxy
+        .protocol_router()
+        .with_v1(v1_proxy)
+        .with_v2(ConductorImpl::new_proxy(
+            "nested-v1-chain",
+            vec![Proxy.v1()],
+        ));
+    let components =
+        ProxiesAndAgent::new(v1_only_agent(Arc::clone(&agent_initializations))).proxy(router);
+
+    run_raw_client_with_conductor(components, async move |cx| {
+        let response = cx
+            .send_request(UntypedMessage::new(
+                "initialize",
+                serde_json::to_value(initialize_request()).map_err(Error::into_internal_error)?,
+            )?)
+            .block_task()
+            .await?;
+        assert_eq!(response["protocolVersion"], 1, "{response}");
+
+        let response = cx
+            .send_request(UntypedMessage::new(
+                "session/new",
+                serde_json::json!({ "cwd": "/tmp", "mcpServers": [] }),
+            )?)
+            .block_task()
+            .await?;
+        assert_eq!(response["sessionId"], "v1-session", "{response}");
+        Ok(())
+    })
+    .await?;
+
+    assert_eq!(agent_initializations.load(Ordering::SeqCst), 1);
+    assert_eq!(hits.v1_initialize.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+/// While the router waits for the agent's answer, it keeps running the v2
+/// implementation. A v2 implementation that gives up on an agent that never
+/// answers `initialize` can still answer the client.
+#[tokio::test]
+async fn proxy_router_drives_the_v2_implementation_while_waiting_for_the_agent() -> Result<(), Error>
+{
+    let parked = Arc::new(Mutex::new(Vec::new()));
+    let agent = Agent.v1().on_receive_request(
+        {
+            let parked = Arc::clone(&parked);
+            async move |_request: v1::InitializeRequest, responder, _cx| {
+                parked.lock().expect("parked lock").push(responder);
+                Ok(())
+            }
+        },
+        agent_client_protocol::on_receive_request!(),
+    );
+    let v2_proxy = Proxy.v2().on_receive_request_from(
+        Client,
+        async move |request: v2::InitializeProxyRequest,
+                    responder,
+                    cx: agent_client_protocol::v2::ConnectionTo<Conductor>| {
+            let sent = cx.send_request_to(Agent, request.initialize);
+            cx.spawn(async move {
+                match tokio::time::timeout(std::time::Duration::from_millis(50), sent.block_task())
+                    .await
+                {
+                    Ok(result) => responder.respond_with_result(result.map(Into::into)),
+                    Err(_) => responder.respond_with_error(
+                        Error::internal_error().data("successor initialize timed out"),
+                    ),
+                }
+            })
+        },
+        agent_client_protocol::on_receive_request!(),
+    );
+    let router = Proxy
+        .protocol_router()
+        .with_v1(Proxy.v1())
+        .with_v2(v2_proxy);
+
+    run_raw_client_with_conductor(ProxiesAndAgent::new(agent).proxy(router), async move |cx| {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            cx.send_request(UntypedMessage::new(
+                "initialize",
+                serde_json::to_value(initialize_request()).map_err(Error::into_internal_error)?,
+            )?)
+            .block_task(),
+        )
+        .await
+        .expect("the v2 implementation's timeout must fire");
+        let error = result.expect_err("the agent never answers");
+        assert!(error.to_string().contains("timed out"), "{error:?}");
+        Ok(())
+    })
+    .await?;
+    assert_eq!(parked.lock().expect("parked lock").len(), 1);
+    Ok(())
+}
