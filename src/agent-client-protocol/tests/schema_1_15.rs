@@ -1,12 +1,5 @@
 //! Schema 1.15 methods parse into the SDK's typed v1 and v2 message enums.
 
-#![cfg(any(
-    feature = "unstable_auth_status",
-    feature = "unstable_session_archive",
-    feature = "unstable_session_status",
-    feature = "unstable_session_set_title",
-    feature = "unstable_protocol_v2"
-))]
 #![allow(unused_imports)]
 
 use agent_client_protocol::v1::schema as v1;
@@ -36,7 +29,6 @@ fn assert_response_round_trips<R: JsonRpcResponse>(method: &str, result: &Value)
     );
 }
 
-#[cfg(feature = "unstable_auth_status")]
 #[test]
 fn v1_auth_status_round_trips() {
     assert_message_round_trips::<v1::ClientRequest>("auth/status", &json!({}));
@@ -126,7 +118,6 @@ mod v2_methods {
         assert_response_round_trips::<v2::AgentResponse>("terminal/cancel", &json!({}));
     }
 
-    #[cfg(feature = "unstable_auth_status")]
     #[test]
     fn v2_auth_status_round_trips() {
         assert_message_round_trips::<v2::ClientRequest>("auth/status", &json!({}));

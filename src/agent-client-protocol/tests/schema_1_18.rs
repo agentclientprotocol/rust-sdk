@@ -1,12 +1,5 @@
 //! Schema 1.18 additions parse into the SDK's typed v1 and v2 messages.
 
-#![cfg(any(
-    feature = "unstable_agent_skills",
-    feature = "unstable_prompt_suggestions",
-    feature = "unstable_protocol_v2",
-    feature = "unstable_session_fork",
-    feature = "unstable_speed_config_category"
-))]
 #![allow(dead_code, unused_imports)]
 
 use agent_client_protocol::v1::schema as v1;
@@ -157,7 +150,6 @@ fn v1_client_advertises_prompt_suggestions() {
     );
 }
 
-#[cfg(feature = "unstable_speed_config_category")]
 #[test]
 fn v1_speed_config_option_category_round_trips() {
     let option = json!({
@@ -529,7 +521,6 @@ mod v2_methods {
         );
     }
 
-    #[cfg(feature = "unstable_speed_config_category")]
     #[test]
     fn v2_speed_config_option_category_round_trips() {
         let option = json!({

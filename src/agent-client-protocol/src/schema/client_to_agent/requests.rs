@@ -3,15 +3,14 @@ use crate::v1::schema::{
     ArchiveSessionRequest, ArchiveSessionResponse, UnarchiveSessionRequest,
     UnarchiveSessionResponse,
 };
-#[cfg(feature = "unstable_auth_status")]
-use crate::v1::schema::{AuthStatusRequest, AuthStatusResponse};
 use crate::v1::schema::{
-    AuthenticateRequest, AuthenticateResponse, CloseSessionRequest, CloseSessionResponse,
-    DeleteSessionRequest, DeleteSessionResponse, InitializeRequest, InitializeResponse,
-    ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
-    LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest,
-    PromptResponse, ResumeSessionRequest, ResumeSessionResponse, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
+    AuthStatusRequest, AuthStatusResponse, AuthenticateRequest, AuthenticateResponse,
+    CloseSessionRequest, CloseSessionResponse, DeleteSessionRequest, DeleteSessionResponse,
+    InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
+    LoadSessionRequest, LoadSessionResponse, LogoutRequest, LogoutResponse, NewSessionRequest,
+    NewSessionResponse, PromptRequest, PromptResponse, ResumeSessionRequest, ResumeSessionResponse,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
+    SetSessionModeResponse,
 };
 #[cfg(feature = "unstable_llm_providers")]
 use crate::v1::schema::{
@@ -20,6 +19,8 @@ use crate::v1::schema::{
 };
 #[cfg(feature = "unstable_session_fork")]
 use crate::v1::schema::{ForkSessionRequest, ForkSessionResponse};
+#[cfg(feature = "unstable_quota")]
+use crate::v1::schema::{QuotaStatusRequest, QuotaStatusResponse};
 #[cfg(feature = "unstable_session_options")]
 use crate::v1::schema::{SessionOptionsRequest, SessionOptionsResponse};
 #[cfg(feature = "unstable_session_status")]
@@ -44,8 +45,9 @@ impl_jsonrpc_request!(
     "providers/disable"
 );
 impl_jsonrpc_request!(LogoutRequest, LogoutResponse, "logout");
-#[cfg(feature = "unstable_auth_status")]
 impl_jsonrpc_request!(AuthStatusRequest, AuthStatusResponse, "auth/status");
+#[cfg(feature = "unstable_quota")]
+impl_jsonrpc_request!(QuotaStatusRequest, QuotaStatusResponse, "quota/status");
 impl_jsonrpc_request!(LoadSessionRequest, LoadSessionResponse, "session/load");
 impl_jsonrpc_request!(ListSessionsRequest, ListSessionsResponse, "session/list");
 impl_jsonrpc_request!(

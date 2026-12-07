@@ -137,6 +137,14 @@ Plan operations are stable in schema 1.20 too: `plan_update` with `items` and
 feature has been removed. A v1 agent sends them only to a client that
 advertises the `plan` capability. v2 needs no capability.
 
+Authentication status is stable in schema 1.23 and available without feature
+flags in v1: `auth/status`, the `auth/status_update` notification, and the
+agent's `auth.status` capability. The `speed` config option category
+(`SessionConfigOptionCategory::Speed`) is stable in the same release. Draft v2
+only needs `unstable_protocol_v2` for both. The former `unstable_auth_status`
+and `unstable_speed_config_category` SDK features have been removed. A client
+calls `auth/status` only when the agent advertises `auth.status`.
+
 Client-provided system prompts are stable in schema 1.16 and available without
 feature flags in v1. Draft v2 only needs `unstable_protocol_v2`. The former
 `unstable_session_system_prompt` SDK feature has been removed. `SystemPrompt`
@@ -149,12 +157,13 @@ advertised. See
 [Client-provided system prompts](./protocol.md#client-provided-system-prompts).
 
 Schema 1.15 adds `unstable_auth_status` (`auth/status` and the
-`auth/status_update` notification), `unstable_session_archive`
-(`session/archive` and `session/unarchive`), `unstable_session_status`
-(`session/status`) and `unstable_session_set_title` (`session/set_title`). Each
-is also included in `unstable`, and the v1 and v2 dispatch enums parse the
-methods into their typed variants when the feature is enabled. Draft v2 also
-gains `tool_call/cancel` and `terminal/cancel` with `unstable_protocol_v2`.
+`auth/status_update` notification, stable since schema 1.23),
+`unstable_session_archive` (`session/archive` and `session/unarchive`),
+`unstable_session_status` (`session/status`) and `unstable_session_set_title`
+(`session/set_title`). Each is also included in `unstable`, and the v1 and v2
+dispatch enums parse the methods into their typed variants when the feature is
+enabled. Draft v2 also gains `tool_call/cancel` and `terminal/cancel` with
+`unstable_protocol_v2`.
 
 Schema 1.17 adds `unstable_session_options`, which is also included in
 `unstable`. It exposes `session/options`, the `sessionCapabilities.options`
@@ -167,7 +176,8 @@ with `-32602`. The agent ignores an entry whose `configId` is unknown or whose
 value is not allowed, so compare the `configOptions` in the response with what
 you sent. Schema 1.17 also adds the `session` tool call content variant
 (`ToolCallContent::Session`), which needed `unstable_subagents` in v1 until
-schema 1.20, and `description` on `AuthAccount` under `unstable_auth_status`.
+schema 1.20, and `description` on `AuthAccount`, which needed
+`unstable_auth_status` until schema 1.23.
 
 Schema 1.18 adds three features, each also included in `unstable`:
 
@@ -180,8 +190,8 @@ Schema 1.18 adds three features, each also included in `unstable`:
   `AvailableCommand::Skill`, the `skill` content block (`ContentBlock::Skill`),
   the agent's `session.prompt.skill` capability, and the client's
   `session.commands.skill` capability. It adds nothing to v1.
-- `unstable_speed_config_category` adds `SessionConfigOptionCategory::Speed`
-  (`speed`). Without it, `speed` parses as `Other("speed")`.
+- `unstable_speed_config_category` added `SessionConfigOptionCategory::Speed`
+  (`speed`). It is stable since schema 1.23, and the feature is removed.
 
 Schema 1.18 also adds `configOptions` on `session/fork`, which needs both
 `unstable_session_fork` and `unstable_session_options`. In draft v2, send it
@@ -222,6 +232,17 @@ request can name the session and tool call it was sent for. An MCP service
 reads them from its request context, and a server's admission check can reject
 a request for its session before it runs. See
 [Schema 1.22](./protocol-v2.md#schema-122).
+
+Schema 1.23 adds `unstable_quota`, which is also included in `unstable`. It
+exposes `quota/status`, the `quota/status_update` notification, the agent's
+`quota` capability, and the quota snapshot types in v1 and draft v2. It also
+names `-32003` (Quota exceeded): `ErrorCode::QUOTA_EXCEEDED` and
+`Error::quota_exceeded()`, whose data is the schema's `QuotaExceededErrorData`.
+A client calls `quota/status` only when the agent advertises `quota`, and each
+`quota/status_update` replaces the snapshot it holds. Schema 1.23 also removes
+`unstable_auth_status` and `unstable_speed_config_category`, whose surfaces are
+stable. Drop both from your `Cargo.toml`. See
+[Schema 1.23](./protocol-v2.md#schema-123).
 
 The schema's `unstable_proxy_chains` feature is not an SDK feature: the SDK
 always enables it, because the `Proxy` and `Conductor` roles and the conductor

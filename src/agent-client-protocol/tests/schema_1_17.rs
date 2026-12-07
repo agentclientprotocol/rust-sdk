@@ -1,7 +1,6 @@
 //! Schema 1.17 additions parse into the SDK's typed v1 and v2 messages.
 
 use agent_client_protocol::JsonRpcMessage;
-#[cfg(any(feature = "unstable_auth_status", feature = "unstable_session_options"))]
 use agent_client_protocol::JsonRpcResponse;
 use agent_client_protocol::v1::schema as v1;
 use serde_json::{Value, json};
@@ -19,7 +18,6 @@ fn assert_message_round_trips<E: JsonRpcMessage>(method: &str, params: &Value) {
 
 /// Parse `result` as the response to `method` into `R` and check that it
 /// serializes back to the same JSON.
-#[cfg(any(feature = "unstable_auth_status", feature = "unstable_session_options"))]
 fn assert_response_round_trips<R: JsonRpcResponse>(method: &str, result: &Value) {
     let parsed = R::from_json(method, result.clone())
         .unwrap_or_else(|error| panic!("{method} response should parse: {error:?}"));
@@ -100,7 +98,6 @@ fn v1_session_tool_call_content_round_trips() {
     assert_message_round_trips::<v1::AgentNotification>("session/update", &params);
 }
 
-#[cfg(feature = "unstable_auth_status")]
 #[test]
 fn v1_auth_account_description_round_trips() {
     assert_response_round_trips::<v1::AgentResponse>(
@@ -112,10 +109,7 @@ fn v1_auth_account_description_round_trips() {
     );
 }
 
-#[cfg(all(
-    feature = "unstable_protocol_v2",
-    any(feature = "unstable_auth_status", feature = "unstable_session_options")
-))]
+#[cfg(feature = "unstable_protocol_v2")]
 mod v2_methods {
     use agent_client_protocol::v2::schema as v2;
     use serde_json::json;
@@ -173,7 +167,6 @@ mod v2_methods {
         }
     }
 
-    #[cfg(feature = "unstable_auth_status")]
     #[test]
     fn v2_auth_account_description_round_trips() {
         assert_response_round_trips::<v2::AgentResponse>(

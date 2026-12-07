@@ -712,7 +712,7 @@ The reuse probe is conservative: if parsing and serializing the raw v2 request
 would change any parameter, reuse is disabled and fallback opens a fresh
 connection. That does not turn an otherwise valid v2 request into an error.
 
-## Schema changes in schema 1.5 through 1.22
+## Schema changes in schema 1.5 through 1.23
 
 The `unstable_protocol_v2` API follows the v2 schema as it changes. Schema 1.5 added
 semantic newtypes for paths, media types, IDs, and cursors, renamed
@@ -1052,8 +1052,9 @@ Draft v2 type changes:
 - `ClientCapabilities::session` (`ClientSessionCapabilities`) exists with
   either of those two features. It only groups capabilities: `{}` advertises
   nothing.
-- With `unstable_speed_config_category`, `SessionConfigOptionCategory::Speed`
-  marks a response speed option such as a fast mode toggle.
+- `SessionConfigOptionCategory::Speed` marks a response speed option such as
+  a fast mode toggle. It needed `unstable_speed_config_category` until schema
+  1.23.
 - With `unstable_session_fork` and `unstable_session_options`,
   `ForkSessionRequest::config_options` carries initial config option values.
   The entries apply on top of the configuration the fork would start with.
@@ -1586,3 +1587,93 @@ Invalid params (`-32602`) instead of acting on them:
   select value.
 
 Neither needs a code change. The v2 changes in this release are wording only.
+
+### Schema 1.23
+
+Schema 1.23 stabilizes authentication status and the `speed` config option
+category, and adds quota reporting under the new `unstable_quota` feature.
+
+Authentication status is stable in `v1::schema` and `v2::schema`:
+`AuthStatusRequest` and `AuthStatusResponse` (`auth/status`),
+`AuthStatusUpdateNotification` (`auth/status_update`), `AuthState`,
+`AuthAccount`, and `AgentAuthCapabilities::status`. In v2 they need only
+`unstable_protocol_v2`. `SessionConfigOptionCategory::Speed` is stable the same
+way, with the rules listed under [Schema 1.18](#schema-118). The
+`unstable_auth_status` and `unstable_speed_config_category` features are
+removed. Drop them from your `Cargo.toml`.
+
+For an agent that advertises `auth.status`:
+
+- Accept `auth/status` at any time after `initialize`. Do not change any state
+  while handling it, and do not answer it with `-32000` (Authentication
+  required).
+- Respond quickly. If a check takes long, answer with `AuthState::Unknown` and
+  send `auth/status_update` when the check completes. Report `Unknown` instead
+  of guessing.
+- Report `Authenticated` when the accounts you use by default are usable, even
+  if others are not.
+- Send `auth/status_update` when the status changes, including after
+  `auth/login` and `auth/logout`, and only when it differs from the last status
+  you sent on the connection. Each notification is a complete snapshot for the
+  whole connection, not for one session.
+- List the accounts and credentials you have configured in `accounts`, and mark
+  the ones in use with `active`. Do not list accounts that need sign-in, and do
+  not put secrets in any field.
+
+For a client:
+
+- Call `auth/status` only when the agent advertises `auth.status`. Treat a
+  `state` you do not recognize as `Unknown`. With `Unknown`, you can call
+  `session/new` and handle `-32000`.
+- Replace the status you hold with each `auth/status_update`. When it differs,
+  you can check again an outcome you remembered under the earlier status, such
+  as a `-32000` error.
+- Use `accounts` for display only. Do not decide whether to offer sign-in from
+  it, do not use an entry or its `email` as a stable account identifier, and do
+  not log `name`, `email`, or `organization` or send them to telemetry. In v2,
+  `label` and `description` are plain text.
+
+With `unstable_quota`, an agent reports how much of its usage limits is used,
+in v1 and v2. See the [RFD](https://agentclientprotocol.com/rfds/quotas-and-limits).
+
+- `QuotaStatusRequest` and `QuotaStatusResponse` (`quota/status`), and
+  `QuotaStatusUpdateNotification` (`quota/status_update`). Both carry a
+  snapshot: a list of `QuotaPool`s, each with its `QuotaMeter`s.
+- `AgentCapabilities::quota` (`QuotaCapabilities`) advertises both.
+- `-32003` (Quota exceeded) is `ErrorCode::QUOTA_EXCEEDED` and
+  `Error::quota_exceeded()` in the SDK, and `ErrorCode::QuotaExceeded` in both
+  schema modules. Its data is a `QuotaExceededErrorData` with an optional
+  `pool_id`, `meter_id`, and `resets_at`.
+
+For an agent that advertises `quota`:
+
+- Send `quota/status_update` only after advertising `quota`, when the quota
+  data changes. Do not send the same snapshot twice. Each update replaces the
+  whole snapshot, belongs to the connection, and is never replayed.
+- Answer `quota/status` with data at least as recent as the last snapshot you
+  sent on the connection. Answer an empty `pools` list when you have no data,
+  and an error when you cannot get it.
+- Report a reached limit as `-32003`: the error response to the request, or to
+  `session/prompt` before the user message is inserted. In v2, after the user
+  message is inserted, it is the `error` on the idle state update with
+  `StopReason::Error`. When you can, send a snapshot that shows the meter as
+  `exceeded` first, so the IDs in the error data match it.
+- Do not report a limit you recover from, by waiting or by switching pools, as
+  an error.
+
+An agent can report `-32003` without advertising `quota`. It then omits
+`pool_id` and `meter_id`.
+
+For a client:
+
+- Call `quota/status` only when the agent advertises `quota`. Replace the
+  snapshot you hold with each result and each update, in the order you receive
+  them.
+- If `quota/status` fails, treat quota as unknown, and nothing else as failed.
+- Treat a pool `state` you do not recognize as `unavailable`. Show a meter
+  whose `status` you do not recognize in a neutral way.
+
+The v1 schema descriptions now say what the Prompt Turn page says: after
+`session/cancel`, an agent must answer the prompt with `StopReason::Cancelled`
+and catch the errors of the operations it aborts. The other changes in this
+release are wording only.

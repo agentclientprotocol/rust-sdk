@@ -76,6 +76,12 @@ impl ErrorCode {
     /// The error data for this code differs between protocol versions; build
     /// it with the schema types' constructors.
     pub const RESOURCE_NOT_FOUND: Self = Self(-32002);
+    /// `-32003`: a quota limit was reached.
+    ///
+    /// **UNSTABLE**: requires the `unstable_quota` feature. In both protocol
+    /// versions the error data is the schema's `QuotaExceededErrorData`.
+    #[cfg(feature = "unstable_quota")]
+    pub const QUOTA_EXCEEDED: Self = Self(-32003);
 
     /// Wraps a raw JSON-RPC error code.
     #[must_use]
@@ -100,6 +106,8 @@ impl ErrorCode {
             Self::REQUEST_CANCELLED => "Request cancelled",
             Self::AUTH_REQUIRED => "Authentication required",
             Self::RESOURCE_NOT_FOUND => "Resource not found",
+            #[cfg(feature = "unstable_quota")]
+            Self::QUOTA_EXCEEDED => "Quota exceeded",
             _ => return None,
         })
     }
@@ -198,6 +206,7 @@ schema_error_code_conversions!(v2);
 /// | `-32800` | [`Error::request_cancelled`] |
 /// | `-32000` | [`Error::auth_required`] |
 /// | `-32002` | `v1::schema::Error::resource_not_found(uri)`, `v1::schema::Error::session_not_found(id)`, `v2::schema::Error::resource_not_found()`, `v2::schema::Error::session_not_found(id)` |
+/// | `-32003` | `Error::quota_exceeded()` (with `unstable_quota`) |
 /// | `-32022` | `v2::schema::Error::unsupported_protocol_version(requested, supported)` |
 ///
 /// Convert back with `v1::schema::Error::from(error)` or
@@ -337,6 +346,27 @@ impl Error {
         ErrorCode::AUTH_REQUIRED.into()
     }
 
+    /// `-32003`: a quota limit was reached.
+    ///
+    /// **UNSTABLE**: requires the `unstable_quota` feature. Attach the
+    /// schema's `QuotaExceededErrorData` with [`Error::data`] to say which
+    /// limit was reached and when it resets:
+    ///
+    /// ```
+    /// use agent_client_protocol::{Error, v1::schema};
+    ///
+    /// let data = schema::QuotaExceededErrorData::new()
+    ///     .pool_id(schema::QuotaPoolId::new("plan"))
+    ///     .resets_at("2026-10-06T18:00:00Z".to_string());
+    /// let error = Error::quota_exceeded().data(serde_json::to_value(data).ok());
+    /// assert_eq!(error.code, schema::ErrorCode::QuotaExceeded);
+    /// ```
+    #[cfg(feature = "unstable_quota")]
+    #[must_use]
+    pub fn quota_exceeded() -> Self {
+        ErrorCode::QUOTA_EXCEEDED.into()
+    }
+
     /// Converts any error into an internal error (`-32603`) whose data is the
     /// error's string representation.
     #[must_use]
@@ -405,7 +435,7 @@ mod tests {
 
     use super::*;
 
-    fn sample_codes() -> [i32; 13] {
+    fn sample_codes() -> [i32; 14] {
         [
             -32700,
             -32600,
@@ -415,6 +445,7 @@ mod tests {
             -32800,
             -32000,
             -32002,
+            -32003,
             -32022,
             0,
             12345,
@@ -521,6 +552,16 @@ mod tests {
         for (sdk, schema) in pairs {
             assert_eq!(sdk, Error::from(schema));
         }
+        #[cfg(feature = "unstable_quota")]
+        assert_eq!(
+            Error::quota_exceeded(),
+            Error::from(v1::Error::quota_exceeded())
+        );
+        #[cfg(all(feature = "unstable_quota", feature = "unstable_protocol_v2"))]
+        assert_eq!(
+            Error::quota_exceeded(),
+            Error::from(v2::Error::quota_exceeded())
+        );
         #[cfg(feature = "unstable_protocol_v2")]
         {
             let pairs = [
