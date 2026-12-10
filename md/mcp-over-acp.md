@@ -99,20 +99,20 @@ only reads the request. A request is rejected when the check returns an
 - A request holds its request ID while its check is pending, so another
   request with that ID is answered as a duplicate. The ID is free again once
   the request is answered, also after a rejection.
-- Cancellation by the agent, removal of the server's registration, and
-  connection shutdown end a pending check as they end a running request: with
-  Request cancelled (`-32800`), with `-33001`, and without a response. The SDK
-  then drops the check's future, so a check must not own work that needs
-  cleanup.
+- A pending check ends the way a running request ends. When the agent cancels
+  the request, the answer is Request cancelled (`-32800`). When the server's
+  registration is removed, the answer is Resource not found (`-32002`). When
+  the connection shuts down, there is no response. In each case the SDK drops
+  the check's future, so a check must not own work that needs cleanup.
 - Calling `with_admission` again adds another check. The SDK runs them one
   after the other in the order they were added. The first rejection answers
   the request, and the checks after it do not run.
 - The checks of several requests can be pending at the same time, so a check
   cannot change the state it captures. Put state that changes behind a lock.
 
-Any `Err` from `McpService::execute` is still a backend failure (`-33002`), and
-any `Err` from a function tool is still a tool result with `isError: true`.
-Neither can reject a request.
+Any `Err` from `McpService::execute` is still reported as Internal error
+(`-32603`), and any `Err` from a function tool is still a tool result with
+`isError: true`. Neither can reject a request.
 
 A server that rejects every request without a session also rejects the
 requests an agent sends during session setup, and every request from an agent
@@ -278,6 +278,21 @@ First handle the outer ACP result, then match `MessageMcpResponse`:
 - An outer ACP error describes a binding failure, not an MCP method outcome.
   A provider that needs the session answers `-32602` for a request without a
   `sessionId`, or with one it refuses.
+
+The binding has no error codes of its own. An outer error uses the ACP code
+with that meaning:
+
+| Code     | On `mcp/message`                                                      |
+| -------- | --------------------------------------------------------------------- |
+| `-32602` | Malformed envelope, duplicate active request ID, or a refused session |
+| `-32800` | The request was cancelled                                             |
+| `-32004` | The receiver is at a capacity limit. A later attempt can succeed      |
+| `-32002` | The server registration is unavailable                                |
+| `-32603` | The backend or transport failed without an MCP outcome                |
+
+The SDK answers `-32002` for a server that is not registered or was removed,
+and `-32603` for an `Err` from a service. `-32004` (Overloaded) is
+`ErrorCode::OVERLOADED` and `Error::overloaded()`.
 
 An inner MCP `-32000` is not ACP authentication-required. Tool execution
 failures with `isError` remain MCP results. For MRTR, retry with a fresh logical

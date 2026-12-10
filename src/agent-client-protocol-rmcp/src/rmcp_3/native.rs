@@ -4,7 +4,7 @@ use super::McpRequestAttribution;
 use ::rmcp_3 as rmcp;
 use acp::{
     Role,
-    mcp_server::{MCP_BACKEND_FAILURE, McpOutcome, McpRequest, McpRequestContext},
+    mcp_server::{McpOutcome, McpRequest, McpRequestContext},
 };
 use agent_client_protocol as acp;
 use futures::{
@@ -85,7 +85,7 @@ impl<S: Service<RoleServer>> Service<RoleServer> for OperationService<S> {
 }
 
 fn failure(message: impl std::fmt::Display) -> acp::Error {
-    acp::Error::new(MCP_BACKEND_FAILURE, "MCP backend failure").data(message.to_string())
+    acp::Error::new(acp::ErrorCode::INTERNAL_ERROR, "MCP backend failure").data(message.to_string())
 }
 
 async fn forward<R: Role>(

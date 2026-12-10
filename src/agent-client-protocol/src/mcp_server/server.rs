@@ -281,12 +281,14 @@ impl<Counterpart: Role, Run> McpServer<Counterpart, Run> {
     ///
     /// A request holds its request ID while its check is pending, so another
     /// request with that ID is answered as a duplicate. The ID is free again
-    /// once the request is answered, also after a rejection. Cancellation by
-    /// the Agent, removal of the server's registration, and connection
-    /// shutdown end a pending check as they end a running request: with
-    /// Request cancelled (`-32800`), with `-33001`, and without a response.
-    /// The SDK then drops the check's future, so a check must not own work
-    /// that needs cleanup.
+    /// once the request is answered, also after a rejection.
+    ///
+    /// A pending check ends the way a running request ends. When the Agent
+    /// cancels the request, the answer is Request cancelled (`-32800`). When
+    /// the server's registration is removed, the answer is Resource not found
+    /// (`-32002`). When the connection shuts down, there is no response. In
+    /// each case the SDK drops the check's future, so a check must not own
+    /// work that needs cleanup.
     ///
     /// Calling this method again adds another check. The SDK runs them one
     /// after the other in the order they were added. The first rejection

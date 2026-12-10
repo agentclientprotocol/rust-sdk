@@ -77,7 +77,7 @@ async fn unresolved_server_is_a_binding_failure_not_a_peer_mcp_error() {
                 .expect_err("an unresolved server must fail the outer ACP operation");
             assert_eq!(
                 response.code,
-                agent_client_protocol::mcp_server::MCP_SERVER_UNAVAILABLE
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND
             );
             Ok::<(), Error>(())
         }),

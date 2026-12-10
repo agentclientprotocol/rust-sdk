@@ -82,6 +82,12 @@ impl ErrorCode {
     /// versions the error data is the schema's `QuotaExceededErrorData`.
     #[cfg(feature = "unstable_quota")]
     pub const QUOTA_EXCEEDED: Self = Self(-32003);
+    /// `-32004`: the receiver cannot handle the request now because it, or a
+    /// service it depends on, is at capacity. A later attempt can succeed.
+    ///
+    /// **UNSTABLE**: requires the `unstable_mcp_over_acp` feature.
+    #[cfg(feature = "unstable_mcp_over_acp")]
+    pub const OVERLOADED: Self = Self(-32004);
 
     /// Wraps a raw JSON-RPC error code.
     #[must_use]
@@ -108,6 +114,8 @@ impl ErrorCode {
             Self::RESOURCE_NOT_FOUND => "Resource not found",
             #[cfg(feature = "unstable_quota")]
             Self::QUOTA_EXCEEDED => "Quota exceeded",
+            #[cfg(feature = "unstable_mcp_over_acp")]
+            Self::OVERLOADED => "Overloaded",
             _ => return None,
         })
     }
@@ -207,6 +215,7 @@ schema_error_code_conversions!(v2);
 /// | `-32000` | [`Error::auth_required`] |
 /// | `-32002` | `v1::schema::Error::resource_not_found(uri)`, `v1::schema::Error::session_not_found(id)`, `v2::schema::Error::resource_not_found()`, `v2::schema::Error::session_not_found(id)` |
 /// | `-32003` | `Error::quota_exceeded()` (with `unstable_quota`) |
+/// | `-32004` | `Error::overloaded()` (with `unstable_mcp_over_acp`) |
 /// | `-32022` | `v2::schema::Error::unsupported_protocol_version(requested, supported)` |
 ///
 /// Convert back with `v1::schema::Error::from(error)` or
@@ -367,6 +376,18 @@ impl Error {
         ErrorCode::QUOTA_EXCEEDED.into()
     }
 
+    /// `-32004`: the receiver cannot handle the request now because it, or a
+    /// service it depends on, is at capacity. A later attempt can succeed.
+    ///
+    /// **UNSTABLE**: requires the `unstable_mcp_over_acp` feature. For
+    /// example, the receiver of an `mcp/message` request answers with this
+    /// error while it is at its limit of active requests.
+    #[cfg(feature = "unstable_mcp_over_acp")]
+    #[must_use]
+    pub fn overloaded() -> Self {
+        ErrorCode::OVERLOADED.into()
+    }
+
     /// Converts any error into an internal error (`-32603`) whose data is the
     /// error's string representation.
     #[must_use]
@@ -435,7 +456,7 @@ mod tests {
 
     use super::*;
 
-    fn sample_codes() -> [i32; 14] {
+    fn sample_codes() -> [i32; 15] {
         [
             -32700,
             -32600,
@@ -446,6 +467,7 @@ mod tests {
             -32000,
             -32002,
             -32003,
+            -32004,
             -32022,
             0,
             12345,
@@ -562,6 +584,10 @@ mod tests {
             Error::quota_exceeded(),
             Error::from(v2::Error::quota_exceeded())
         );
+        #[cfg(feature = "unstable_mcp_over_acp")]
+        assert_eq!(Error::overloaded(), Error::from(v1::Error::overloaded()));
+        #[cfg(all(feature = "unstable_mcp_over_acp", feature = "unstable_protocol_v2"))]
+        assert_eq!(Error::overloaded(), Error::from(v2::Error::overloaded()));
         #[cfg(feature = "unstable_protocol_v2")]
         {
             let pairs = [

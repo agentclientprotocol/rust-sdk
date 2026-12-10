@@ -145,6 +145,12 @@ only needs `unstable_protocol_v2` for both. The former `unstable_auth_status`
 and `unstable_speed_config_category` SDK features have been removed. A client
 calls `auth/status` only when the agent advertises `auth.status`.
 
+Session titles are stable in schema 1.24 and available without feature flags
+in v1: `session/set_title` and the agent's `sessionCapabilities.title`
+capability (`session.title` in v2). Draft v2 only needs `unstable_protocol_v2`.
+The former `unstable_session_set_title` SDK feature has been removed. A client
+calls `session/set_title` only when the agent advertises the capability.
+
 Client-provided system prompts are stable in schema 1.16 and available without
 feature flags in v1. Draft v2 only needs `unstable_protocol_v2`. The former
 `unstable_session_system_prompt` SDK feature has been removed. `SystemPrompt`
@@ -160,10 +166,10 @@ Schema 1.15 adds `unstable_auth_status` (`auth/status` and the
 `auth/status_update` notification, stable since schema 1.23),
 `unstable_session_archive` (`session/archive` and `session/unarchive`),
 `unstable_session_status` (`session/status`) and `unstable_session_set_title`
-(`session/set_title`). Each is also included in `unstable`, and the v1 and v2
-dispatch enums parse the methods into their typed variants when the feature is
-enabled. Draft v2 also gains `tool_call/cancel` and `terminal/cancel` with
-`unstable_protocol_v2`.
+(`session/set_title`, stable since schema 1.24). Each is also included in
+`unstable`, and the v1 and v2 dispatch enums parse the methods into their typed
+variants when the feature is enabled. Draft v2 also gains `tool_call/cancel`
+and `terminal/cancel` with `unstable_protocol_v2`.
 
 Schema 1.17 adds `unstable_session_options`, which is also included in
 `unstable`. It exposes `session/options`, the `sessionCapabilities.options`
@@ -208,7 +214,7 @@ adds `cursorId` on `session/fork`, which forks a session at a cursor that
 advertises `capabilities.fork`. A malformed `cursorId` fails the request with
 `-32602`. A proxy that parses `session/fork` into the typed request and sends
 it on must enable `unstable_session_cursors` too. Without it the typed request
-drops `cursorId`, and the agent forks the whole session.
+drops `cursorId`, and the agent chooses where to fork.
 
 Schema 1.19 also adds `idempotencyKey` on draft v2 `session/prompt`.
 `unstable_protocol_v2` enables the schema's `uuid` feature, so
@@ -243,6 +249,16 @@ A client calls `quota/status` only when the agent advertises `quota`, and each
 `unstable_auth_status` and `unstable_speed_config_category`, whose surfaces are
 stable. Drop both from your `Cargo.toml`. See
 [Schema 1.23](./protocol-v2.md#schema-123).
+
+Schema 1.24 adds no feature. It removes `unstable_session_set_title`, because
+session titles are stable. Drop the feature from your `Cargo.toml`. Under
+`unstable_mcp_over_acp`, an `mcp/message` request that fails now carries an
+ACP error code in place of `-33000`, `-33001`, or `-33002`, and the
+`mcp_server::MCP_*` constants for those codes are removed. One of the ACP
+codes is new: `-32004` (Overloaded), which is `ErrorCode::OVERLOADED` and
+`Error::overloaded()`. In draft v2, `used` and `size` on `usage_update` are
+patch fields, and `UsageUpdate::new` takes no arguments. See
+[Schema 1.24](./protocol-v2.md#schema-124).
 
 The schema's `unstable_proxy_chains` feature is not an SDK feature: the SDK
 always enables it, because the `Proxy` and `Conductor` roles and the conductor

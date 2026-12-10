@@ -541,7 +541,7 @@ mod mcp_attribution {
             agent.server_id = json!("unregistered");
             let call = Call::new("tools/list", json!({"sessionId": "parent"}));
             let response = agent.call(&call).await;
-            assert_eq!(response["error"]["code"], -33001, "{response}");
+            assert_eq!(response["error"]["code"], -32002, "{response}");
         })
         .await;
     }
@@ -930,7 +930,7 @@ mod mcp_attribution {
                 assert_eq!(
                     response.get("error"),
                     Some(&json!({
-                        "code": -33002,
+                        "code": -32603,
                         "message": "MCP backend failure",
                         "data": data,
                     })),

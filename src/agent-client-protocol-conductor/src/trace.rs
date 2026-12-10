@@ -931,7 +931,7 @@ mod tests {
             response_outcome(MessageProtocol::Mcp, false, json!({"error":inner})),
             (Some(MessageProtocol::Mcp), inner)
         );
-        let outer = json!({"code":-33002,"message":"binding failure"});
+        let outer = json!({"code":-32603,"message":"binding failure"});
         assert_eq!(
             response_outcome(MessageProtocol::Mcp, true, outer.clone()),
             (Some(MessageProtocol::Acp), outer)

@@ -153,15 +153,24 @@ Inner MCP errors retain their code, data, and extensions. Outer ACP failures are
 projected as binding failures, not mistaken for MCP method outcomes. Local
 overflow cancels that request and reports a distinct resource error.
 
-The codes `-33000`, `-33001`, `-33002`, and `-32800` of an outer ACP failure
-pass through. Every other code becomes `-33002`. Both keep the ACP error's
-`message` and drop its `data`, with one exception.
+The MCP client reads every code as an MCP code, so the bridge translates the
+code of an outer ACP failure before it reports the failure. It uses three
+codes of its own, outside the range that JSON-RPC reserves:
+
+| Code     | Meaning                                               | From an outer ACP failure     |
+| -------- | ----------------------------------------------------- | ----------------------------- |
+| `-33000` | A limit was reached, in the bridge or in the provider | `-32004` (Overloaded)         |
+| `-33001` | The MCP server is unavailable                         | `-32002` (Resource not found) |
+| `-33002` | The request failed without an MCP outcome             | Every other code              |
+
+Request cancelled (`-32800`) keeps its code. The bridge keeps the ACP error's
+`message` and drops its `data`, with one exception.
 
 A provider answers `-32602` for the ACP envelope, such as a `sessionId` it
 needs or refuses. To the MCP client `-32602` would mean that its own params
 are invalid, and a model that reads "Invalid params" retries with other tool
-arguments. So the code still becomes `-33002`, and the message says that the
-server refused the request, and why:
+arguments. So the code becomes `-33002` like any other, and the message says
+that the server refused the request, and why:
 
 ```json
 {

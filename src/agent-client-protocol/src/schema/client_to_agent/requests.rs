@@ -10,7 +10,7 @@ use crate::v1::schema::{
     LoadSessionRequest, LoadSessionResponse, LogoutRequest, LogoutResponse, NewSessionRequest,
     NewSessionResponse, PromptRequest, PromptResponse, ResumeSessionRequest, ResumeSessionResponse,
     SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-    SetSessionModeResponse,
+    SetSessionModeResponse, SetSessionTitleRequest, SetSessionTitleResponse,
 };
 #[cfg(feature = "unstable_llm_providers")]
 use crate::v1::schema::{
@@ -25,8 +25,6 @@ use crate::v1::schema::{QuotaStatusRequest, QuotaStatusResponse};
 use crate::v1::schema::{SessionOptionsRequest, SessionOptionsResponse};
 #[cfg(feature = "unstable_session_status")]
 use crate::v1::schema::{SessionStatusRequest, SessionStatusResponse};
-#[cfg(feature = "unstable_session_set_title")]
-use crate::v1::schema::{SetSessionTitleRequest, SetSessionTitleResponse};
 
 impl_jsonrpc_request!(InitializeRequest, InitializeResponse, "initialize");
 impl_jsonrpc_request!(AuthenticateRequest, AuthenticateResponse, "authenticate");
@@ -94,7 +92,6 @@ impl_jsonrpc_request!(
     SessionOptionsResponse,
     "session/options"
 );
-#[cfg(feature = "unstable_session_set_title")]
 impl_jsonrpc_request!(
     SetSessionTitleRequest,
     SetSessionTitleResponse,
