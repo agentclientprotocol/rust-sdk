@@ -634,7 +634,7 @@ fn reject_unhandled(dispatch: Dispatch) -> Result<(), crate::Error> {
             #[cfg(feature = "unstable_mcp_over_acp")]
             if method == "mcp/message" {
                 return responder.respond_with_error(crate::Error::new(
-                    crate::mcp_server::MCP_SERVER_UNAVAILABLE,
+                    crate::ErrorCode::RESOURCE_NOT_FOUND,
                     "MCP server registration unavailable",
                 ));
             }

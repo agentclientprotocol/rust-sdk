@@ -236,10 +236,10 @@ pub trait McpService<Counterpart: Role>: Send + Sync + 'static {
     /// # Errors
     ///
     /// An `Err` from an operation that ran to its end is reported to the
-    /// Agent as an MCP backend failure (`-33002`) with the error's text as
-    /// `data`, whatever the error's own code is. To answer Invalid params
-    /// (`-32602`) for a missing or refused session, reject the request before
-    /// it runs, in [`admit`](Self::admit) or with
+    /// Agent as Internal error (`-32603`) with the error's text as `data`,
+    /// whatever the error's own code is. To answer Invalid params (`-32602`)
+    /// for a missing or refused session, reject the request before it runs,
+    /// in [`admit`](Self::admit) or with
     /// [`McpServer::with_admission`](super::McpServer::with_admission).
     fn execute(
         &self,

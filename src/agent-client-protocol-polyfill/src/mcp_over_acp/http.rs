@@ -122,11 +122,20 @@ pub(super) fn rpc_result(id: Value, request_id: &str, mut result: Value) -> Valu
     serde_json::json!({"jsonrpc":"2.0", "id":id, "result":result})
 }
 
-/// Projects an outer ACP failure of `mcp/message` for the HTTP client.
+/// Builds the JSON-RPC error that the HTTP client gets when `mcp/message`
+/// fails with an outer ACP error.
 ///
-/// The binding's own codes and Request cancelled (`-32800`) pass through.
-/// Every other code becomes `-33002` with the ACP error's message, and no
-/// error keeps its `data`.
+/// The HTTP client reads every code as an MCP code, so the ACP code is
+/// translated to one of the bridge's own codes:
+///
+/// - `-32004` (Overloaded) becomes `-33000`, the code for a limit that was
+///   reached.
+/// - `-32002` (Resource not found) becomes `-33001`, the code for a server
+///   that is unavailable.
+/// - `-32800` (Request cancelled) is kept.
+/// - Every other code becomes `-33002`.
+///
+/// The ACP error's message is kept, and its `data` is dropped.
 ///
 /// A `-32602` gets a message of its own. A provider answers that code for the
 /// ACP envelope, such as a session it needs or refuses. To the HTTP client
@@ -137,7 +146,9 @@ pub(super) fn rpc_binding_error(id: Value, error: Error) -> Value {
     let value = serde_json::to_value(error).unwrap_or(Value::Null);
     let peer_code = value.get("code").and_then(Value::as_i64);
     let code = match peer_code {
-        Some(-33000 | -33001 | -33002 | -32800) => peer_code.unwrap(),
+        Some(-32004) => -33000,
+        Some(-32002) => -33001,
+        Some(-32800) => -32800,
         _ => -33002,
     };
     let message = value
@@ -1329,16 +1340,17 @@ mod tests {
             refused_without_reason
         );
 
-        // Every other error keeps its message and no data, whether its code
-        // passes through or becomes `-33002`.
-        assert_eq!(
-            project(Error::internal_error().data("PRIVATE")),
-            binding_error(-33002, "Internal error")
-        );
-        for code in [-33000, -33001, -33002, -32800] {
+        // Every other error keeps its message and no data. No ACP code in the
+        // range that JSON-RPC reserves reaches the HTTP client.
+        for (acp_code, http_code) in [
+            (-32004, -33000),
+            (-32002, -33001),
+            (-32800, -32800),
+            (-32603, -33002),
+        ] {
             assert_eq!(
-                project(Error::new(code, "passes through").data("PRIVATE")),
-                binding_error(code.into(), "passes through")
+                project(Error::new(acp_code, "kept").data("PRIVATE")),
+                binding_error(http_code, "kept")
             );
         }
     }

@@ -144,9 +144,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-schema"
-version = "1.23.1"
+version = "1.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f90c5b37a9e377e57dc1b4c1a0186186f939d2ed4e46617b193242d047f75c6"
+checksum = "87b4dcc5bf5a91ad51d429747c370eb310866a9a5bc4512b8c61f57c08c4b6f9"
 dependencies = [
  "anyhow",
  "derive_more",

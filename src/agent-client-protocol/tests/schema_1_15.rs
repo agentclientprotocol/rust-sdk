@@ -85,7 +85,6 @@ fn v1_session_status_round_trips() {
     );
 }
 
-#[cfg(feature = "unstable_session_set_title")]
 #[test]
 fn v1_session_set_title_round_trips() {
     let params = json!({ "sessionId": "sess_1", "title": "Refactor" });
@@ -156,7 +155,6 @@ mod v2_methods {
         );
     }
 
-    #[cfg(feature = "unstable_session_set_title")]
     #[test]
     fn v2_session_set_title_round_trips() {
         let params = json!({ "sessionId": "s", "title": "Refactor" });

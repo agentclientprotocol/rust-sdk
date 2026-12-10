@@ -144,7 +144,6 @@ impl_v2_jsonrpc_request!(
     v2::SessionOptionsResponse,
     "session/options"
 );
-#[cfg(feature = "unstable_session_set_title")]
 impl_v2_jsonrpc_request!(
     v2::SetSessionTitleRequest,
     v2::SetSessionTitleResponse,

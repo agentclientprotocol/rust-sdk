@@ -247,7 +247,7 @@ async fn factory_errors_keep_mcp_codes_extensions_and_absent_or_null_data() {
 async fn backend_and_graceful_finish_failures_are_outer_errors_not_mcp_outcomes() {
     for mode in [Mode::Broken, Mode::Reverse, Mode::FinishError] {
         let response = run(mode, json!({"result":null})).await;
-        assert_eq!(response["error"]["code"], -33002);
+        assert_eq!(response["error"]["code"], -32603);
         assert!(response.get("result").is_none());
     }
 }

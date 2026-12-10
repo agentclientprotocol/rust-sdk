@@ -712,7 +712,7 @@ The reuse probe is conservative: if parsing and serializing the raw v2 request
 would change any parameter, reuse is disabled and fallback opens a fresh
 connection. That does not turn an otherwise valid v2 request into an error.
 
-## Schema changes in schema 1.5 through 1.23
+## Schema changes in schema 1.5 through 1.24
 
 The `unstable_protocol_v2` API follows the v2 schema as it changes. Schema 1.5 added
 semantic newtypes for paths, media types, IDs, and cursors, renamed
@@ -950,7 +950,8 @@ Draft v2 type changes:
   be `null`.
 - `UsageUpdate.cost` is a `MaybeUndefined<Cost>` patch field: omitted leaves
   the cost unchanged, `null` clears it, and a value replaces it.
-  `Cost.currency` is any unit string, not only an ISO 4217 code.
+  `Cost.currency` is any unit string, not only an ISO 4217 code. Since
+  [schema 1.24](#schema-124), `used` and `size` are patch fields too.
 - `ElicitationContentValue::Other` holds any JSON value, such as the value of
   a custom or future property type. Validate accepted content against the
   requested schema yourself.
@@ -1261,7 +1262,7 @@ Other agent rules:
   works, and only after the entity it is anchored to. Never change a cursor's
   anchor. Reject a `cursorId` you did not issue for that session, no longer
   accept, or that does not support the method with `-32602`. Never act at
-  another position and never fork the whole session instead. In v1, send
+  another position instead. In v1, send
   `cursor_update` only to a client that advertises `session.cursors`, and send
   a `messageId` on every message you anchor to.
 
@@ -1557,8 +1558,8 @@ For a client or proxy that provides an MCP server:
 - A tool can state its own rule: `McpTool::admit`, or `tool_admission` on the
   rmcp `McpServerBuilder` for a `tool_fn` or `tool_fn_mut` tool. See
   [Rejecting a request for its session](./mcp-over-acp.md#rejecting-a-request-for-its-session).
-- An error returned from `McpService::execute` is still reported as a backend
-  failure (`-33002`), and an error from a function tool is still a tool result
+- An error returned from `McpService::execute` is still reported as Internal
+  error (`-32603`), and an error from a function tool is still a tool result
   with `isError: true`. Neither rejects a request.
 
 For an agent that calls a server:
@@ -1677,3 +1678,129 @@ The v1 schema descriptions now say what the Prompt Turn page says: after
 `session/cancel`, an agent must answer the prompt with `StopReason::Cancelled`
 and catch the errors of the operations it aborts. The other changes in this
 release are wording only.
+
+### Schema 1.24
+
+Schema 1.24 stabilizes session titles, makes `used` and `size` on a v2
+`usage_update` patch fields, and replaces the error codes of the MCP-over-ACP
+binding with ACP codes.
+
+Session titles are stable in `v1::schema` and `v2::schema`:
+`SetSessionTitleRequest` and `SetSessionTitleResponse` (`session/set_title`),
+`SessionTitleCapabilities`, and `SessionCapabilities::title`. In v2 they need
+only `unstable_protocol_v2`. The `unstable_session_set_title` feature is
+removed. Drop it from your `Cargo.toml`. See
+[Session Titles](https://agentclientprotocol.com/protocol/v2/session-titles).
+
+For an agent that advertises the `title` session capability:
+
+- Rename any session that exists, including one that is not active on the
+  connection. Answer `-32002` (Resource not found) for a session that does not
+  exist.
+- Respond once you have stored the title, with the title you stored. You can
+  normalize it first, for example by trimming whitespace or truncating it.
+- Answer `-32602` (Invalid params), with a message that says why, for a title
+  you do not accept. A title that is empty after normalization always gets
+  this error.
+- You can refuse to rename a session you cannot safely update, such as one
+  that is not saved. Say why in the error message.
+- After `session/set_title` succeeds, do not replace the title with one you
+  generate, and discard a title you were generating at that moment. A later
+  `session/set_title`, or a command you offer such as `/rename`, replaces the
+  title as usual.
+- The request can arrive while the session has foreground work, or during a
+  prompt turn in v1. Setting the title does not affect that work.
+- In v2, send a `session_info_update` with the stored title on each connection
+  where the session is active, as for any other change to session metadata.
+  On the connection that sent the request, send it before the response. In
+  v1, the notification is optional.
+
+For a client:
+
+- Call `session/set_title` only when the agent advertises the capability. An
+  agent reports titles through `session/list` and `session_info_update` with
+  or without it.
+- Show the title from the response, not the one you sent, and do not wait for
+  a `session_info_update`.
+- The title cannot be `null`. The method cannot clear a title or switch back
+  to one the agent generates. In v2, the title is plain text.
+- In v2, you can send the request again with the same parameters when its
+  response was lost.
+
+In v2, `UsageUpdate::used` and `UsageUpdate::size` are `MaybeUndefined<u64>`
+patch fields, like `cost`: omitted leaves the last reported value unchanged,
+`null` clears it, and a value replaces it. `UsageUpdate::new` takes no
+arguments, so replace `UsageUpdate::new(used, size)` with
+`UsageUpdate::new().used(used).size(size)`. v1 still requires both fields on
+every update.
+
+- An agent can send only the values that changed. It clears a value it no
+  longer knows with `null`, such as `size` after a switch to a model whose
+  context window it does not know.
+- A client holds no usage values until an update sets them. Apply each field
+  to the value you hold instead of replacing all of them.
+
+With `unstable_mcp_over_acp`, the binding no longer has error codes of its
+own. An `mcp/message` request that fails with an outer ACP error now carries
+the ACP code with that meaning.
+See the [RFD](https://agentclientprotocol.com/rfds/mcp-over-acp#binding-failures).
+
+| Failure                                                | Before   | Now                           |
+| ------------------------------------------------------ | -------- | ----------------------------- |
+| The receiver is at a capacity limit                    | `-33000` | `-32004` (Overloaded)         |
+| The server registration is unavailable                 | `-33001` | `-32002` (Resource not found) |
+| The backend or transport failed without an MCP outcome | `-33002` | `-32603` (Internal error)     |
+
+- `-32004` (Overloaded) is a new code: `ErrorCode::OVERLOADED` and
+  `Error::overloaded()` in the SDK, and `ErrorCode::Overloaded` in both schema
+  modules. The receiver cannot handle the request now, and a later attempt can
+  succeed.
+- The SDK answers `-32002` for an `mcp/message` request whose server is not
+  registered or was removed, and `-32603` for an error from
+  `McpService::execute` or a backend that failed.
+- `mcp_server::MCP_RESOURCE_LIMIT_EXCEEDED`, `MCP_SERVER_UNAVAILABLE`, and
+  `MCP_BACKEND_FAILURE` are removed. Use `ErrorCode::OVERLOADED`,
+  `ErrorCode::RESOURCE_NOT_FOUND`, and `ErrorCode::INTERNAL_ERROR` instead.
+  Code that compares an error code with `-33000`, `-33001`, or `-33002` needs
+  the new numbers.
+- For an agent that calls a server: `-32002` on `mcp/message` always refers to
+  the server registration, because a `sessionId` the provider rejects gets
+  `-32602`. A peer that runs an earlier SDK release still sends the old codes.
+- The MCP polyfill's HTTP bridge translates these codes for its MCP client,
+  which reads every code as an MCP code. It still reports `-33000`, `-33001`,
+  and `-33002`, which are now the bridge's own codes. See
+  [Lifecycle and Failure Behavior](./mcp-bridge.md#lifecycle-and-failure-behavior).
+
+Three unstable rules changed without a type change:
+
+- With `unstable_session_fork`, a `session/fork` request without a `cursorId`
+  no longer means the whole session. The agent chooses the position to fork
+  at. It must not reject the request only because it has no `cursorId`, and
+  should fork at the latest position it can. While a prompt turn or foreground
+  work is running on the source session, the agent can reject such a request,
+  and a fork it accepts can contain all, part, or none of that work. The
+  response does not report the position.
+- With `unstable_session_cursors` as well, an agent that supports
+  `session/fork` should announce a cursor with `capabilities.fork` for the end
+  of the session, anchored `after` the last entity: at the end of a replay,
+  and each time a prompt turn ends in v1 or foreground work ends in v2. It
+  sends that `cursor_update` before the `session/prompt` response in v1, and
+  before the idle state update in v2. A client sends a `cursorId` when it
+  holds a cursor that advertises `capabilities.fork` for the position it
+  wants, and omits it otherwise.
+- With `unstable_session_options`, a client that includes `configOptions` on a
+  session setup request, or `additionalDirectories` on `session/options`,
+  sends an array. Omit the field or send an empty list when there is nothing
+  to set. In v1, an agent must not return `type: "boolean"` options from
+  `session/options`, and a client must not send `type: "boolean"` entries in
+  `configOptions`, unless the client advertised
+  `clientCapabilities.session.configOptions.boolean`.
+
+With `unstable_quota`, when more than one meter has reached its limit, an
+agent should report in the `-32003` error the meter whose `resets_at` is the
+earliest time a retry can succeed. For a 5-hour window and a weekly window of
+one pool, that is the window that resets last. For a plan pool and an
+extra-usage pool that the agent uses when the plan is exhausted, that is the
+meter that resets first.
+
+The other changes in this release are wording only.

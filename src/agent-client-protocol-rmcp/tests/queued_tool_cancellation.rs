@@ -317,7 +317,7 @@ async fn queued_cancellation(end_scope: bool) {
         let cancelled = response(&mut peer, "b-call").await;
         assert_eq!(
             cancelled["error"]["code"],
-            if end_scope { -33001 } else { -32800 },
+            if end_scope { -32002 } else { -32800 },
             "{cancelled}"
         );
         assert!(

@@ -60,7 +60,6 @@ unstable = [
     "unstable_session_cursors",
     "unstable_session_fork",
     "unstable_session_options",
-    "unstable_session_set_title",
     "unstable_session_status",
 ]
 unstable_agent_skills = ["agent-client-protocol-schema/unstable_agent_skills"]
@@ -73,7 +72,6 @@ unstable_session_archive = ["agent-client-protocol-schema/unstable_session_archi
 unstable_session_cursors = ["agent-client-protocol-schema/unstable_session_cursors"]
 unstable_session_fork = ["agent-client-protocol-schema/unstable_session_fork"]
 unstable_session_options = ["agent-client-protocol-schema/unstable_session_options"]
-unstable_session_set_title = ["agent-client-protocol-schema/unstable_session_set_title"]
 unstable_session_status = ["agent-client-protocol-schema/unstable_session_status"]
 # The schema's `uuid` feature adds `v2::schema::IdempotencyKey::generate`. This
 # crate already depends on `uuid` for request IDs, so it costs nothing extra.

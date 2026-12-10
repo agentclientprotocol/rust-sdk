@@ -164,7 +164,7 @@ async fn native_and_factory_discovery_distinguish_unsupported_from_malformed() {
             json!({"supportedVersions":"2026-07-28"}),
             json!({"supportedVersions":["2026-07-28",null]}),
         ] {
-            assert_eq!(discover(native, malformed).await["error"]["code"], -33002);
+            assert_eq!(discover(native, malformed).await["error"]["code"], -32603);
         }
     }
 }

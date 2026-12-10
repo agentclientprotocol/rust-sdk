@@ -1,14 +1,14 @@
 //! Request-scoped native MCP execution and cleanup.
 
 use super::{
-    MCP_BACKEND_FAILURE, MCP_SERVER_UNAVAILABLE, McpAdmission, McpConnectionContext,
-    McpConnectionTo, McpOperationCancellation, McpOutcome, McpRejection, McpRequest,
-    McpRequestContext, McpServerConnect, McpService, admission::AdmissionChecks,
+    McpAdmission, McpConnectionContext, McpConnectionTo, McpOperationCancellation, McpOutcome,
+    McpRejection, McpRequest, McpRequestContext, McpServerConnect, McpService,
+    admission::AdmissionChecks,
 };
 use crate::{
-    Agent, ConnectTo, ConnectionTo, Dispatch, HandleDispatchFrom, Handled, JsonRpcNotification,
-    JsonRpcRequest, JsonRpcResponse, RawJsonRpcError, RawJsonRpcMessage, RawJsonRpcParams,
-    RawJsonRpcResponse, RequestCancellation, Responder, Role, TransportFrame,
+    Agent, ConnectTo, ConnectionTo, Dispatch, ErrorCode, HandleDispatchFrom, Handled,
+    JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, RawJsonRpcError, RawJsonRpcMessage,
+    RawJsonRpcParams, RawJsonRpcResponse, RequestCancellation, Responder, Role, TransportFrame,
     jsonrpc::{DynamicHandlerCleanup, RequestWithResponder},
     role::HasPeer,
     util::MatchDispatchFrom,
@@ -190,7 +190,7 @@ fn into_mcp_error(error: impl Into<RawJsonRpcError>) -> McpError {
     mcp
 }
 fn backend_failure(error: impl std::fmt::Display) -> crate::Error {
-    crate::Error::new(MCP_BACKEND_FAILURE, "MCP backend failure").data(error.to_string())
+    crate::Error::new(ErrorCode::INTERNAL_ERROR, "MCP backend failure").data(error.to_string())
 }
 
 fn output_revoked<R: Role>(
@@ -215,7 +215,7 @@ fn with_output_authority<R: Role, T>(
     {
         return Err(crate::Error::request_cancelled());
     }
-    let unavailable = || crate::Error::new(MCP_SERVER_UNAVAILABLE, "MCP provider removed");
+    let unavailable = || crate::Error::new(ErrorCode::RESOURCE_NOT_FOUND, "MCP provider removed");
     let active = provider.upgrade().ok_or_else(unavailable)?;
     let registry = active.lock().expect("MCP request registry poisoned");
     if registry.closed {
@@ -261,7 +261,7 @@ fn admit_request(
     let mut requests = active.lock().expect("MCP request registry poisoned");
     if requests.closed {
         return Err(crate::Error::new(
-            MCP_SERVER_UNAVAILABLE,
+            ErrorCode::RESOURCE_NOT_FOUND,
             "MCP provider removed",
         ));
     }
@@ -290,7 +290,9 @@ async fn stopped<R: Role>(
     futures::pin_mut!(cancelled);
     match future::select(cancelled, removed).await {
         Either::Left(_) => crate::Error::request_cancelled(),
-        Either::Right(_) => crate::Error::new(MCP_SERVER_UNAVAILABLE, "MCP provider removed"),
+        Either::Right(_) => {
+            crate::Error::new(ErrorCode::RESOURCE_NOT_FOUND, "MCP provider removed")
+        }
     }
 }
 
@@ -787,7 +789,7 @@ mod tests {
             assert!(!task.is_finished());
             let _sent = release_tx.send(());
             let TransportFrame::Single(response) = peer.rx.next().await.unwrap() else { panic!("single frame") };
-            assert_eq!(serde_json::to_value(response).unwrap()["error"]["code"], MCP_SERVER_UNAVAILABLE.value());
+            assert_eq!(serde_json::to_value(response).unwrap()["error"]["code"], ErrorCode::RESOURCE_NOT_FOUND.value());
             let _sent = stop_tx.send(());
             task.await.unwrap().unwrap();
         }).await.expect("provider removal cleanup timed out");
@@ -868,7 +870,7 @@ mod tests {
             };
             assert_eq!(
                 serde_json::to_value(response).unwrap()["error"]["code"],
-                MCP_SERVER_UNAVAILABLE.value()
+                ErrorCode::RESOURCE_NOT_FOUND.value()
             );
             assert!(*dropped.lock().unwrap());
             let _sent = stop_tx.send(());
@@ -957,7 +959,7 @@ mod tests {
             json!({"supportedVersions":[MCP_VERSION, 42]}),
         ] {
             let error = project_discovery_versions(McpOutcome::Result(malformed)).unwrap_err();
-            assert_eq!(error.code, MCP_BACKEND_FAILURE);
+            assert_eq!(error.code, ErrorCode::INTERNAL_ERROR);
         }
         let error = McpError::new(-32000, "opaque backend error").data(Value::Null);
         let preserved = project_discovery_versions(McpOutcome::Error(error.clone())).unwrap();

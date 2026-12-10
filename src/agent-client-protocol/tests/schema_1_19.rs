@@ -274,7 +274,7 @@ fn v1_session_fork_carries_a_cursor_id() {
         request
     );
 
-    // `null` is the same as an omitted cursor and forks the whole session.
+    // `null` is the same as an omitted cursor.
     params["cursorId"] = Value::Null;
     let v1::ClientRequest::ForkSessionRequest(request) =
         v1::ClientRequest::parse_message("session/fork", &params).unwrap()
@@ -283,7 +283,7 @@ fn v1_session_fork_carries_a_cursor_id() {
     };
     assert_eq!(request.cursor_id, None);
 
-    // A malformed cursor fails the request. It never forks the whole session.
+    // A malformed cursor fails the request.
     params["cursorId"] = json!(7);
     assert_invalid_params::<v1::ClientRequest>("session/fork", &params);
 }
@@ -566,13 +566,12 @@ mod v2_methods {
             json!({ "fork": {} })
         );
 
-        // `null` is the same as an omitted cursor and forks the whole session.
+        // `null` is the same as an omitted cursor.
         params["cursorId"] = Value::Null;
         let request = v2::ForkSessionRequest::parse_message("session/fork", &params).unwrap();
         assert_eq!(request.cursor_id, None);
 
-        // A malformed cursor fails the request. It never forks the whole
-        // session.
+        // A malformed cursor fails the request.
         params["cursorId"] = json!(7);
         assert_invalid_params::<v2::ForkSessionRequest>("session/fork", &params);
         assert_invalid_params::<v2::ClientRequest>("session/fork", &params);
