@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [5.8.0](https://github.com/agentclientprotocol/rust-sdk/compare/v5.7.0...v5.8.0) - 2026-12-10
+
+### Added
+
+- *(acp)* adopt schema 1.24.0 with stable session titles and ACP codes for MCP-over-ACP ([#553](https://github.com/agentclientprotocol/rust-sdk/pull/553))
+
 ## [5.7.0](https://github.com/agentclientprotocol/rust-sdk/compare/v5.6.1...v5.7.0) - 2026-12-07
 
 ### Added
