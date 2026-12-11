@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.9.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-rmcp-v5.8.0...agent-client-protocol-rmcp-v5.9.0) - 2026-12-11
+
+### Other
+
+- release v5.9.0 ([#554](https://github.com/agentclientprotocol/rust-sdk/pull/554))
+
 ## [5.8.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-rmcp-v5.7.0...agent-client-protocol-rmcp-v5.8.0) - 2026-12-10
 
 ### Added
