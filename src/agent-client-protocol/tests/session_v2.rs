@@ -346,17 +346,20 @@ async fn v2_session_rewind_is_reported_before_the_response() {
             agent_client_protocol::on_receive_request!(),
         );
 
-    let rewound = Arc::new(Mutex::new(Vec::new()));
-    let rewound_handler = rewound.clone();
+    let rewound_cursors = Arc::new(Mutex::new(Vec::new()));
+    let handler_rewound_cursors = rewound_cursors.clone();
     let client = Client
         .v2()
         .on_receive_notification(
-            async move |update: v2::UpdateSessionNotification,
+            async move |notification: v2::UpdateSessionNotification,
                         _connection: agent_client_protocol::v2::ConnectionTo<Agent>| {
-                let v2::SessionUpdate::SessionRewound(rewound) = update.update else {
-                    panic!("unexpected update: {:?}", update.update);
+                let v2::SessionUpdate::SessionRewound(rewound) = notification.update else {
+                    panic!("unexpected update: {:?}", notification.update);
                 };
-                rewound_handler.lock().unwrap().push(rewound.cursor_id);
+                handler_rewound_cursors
+                    .lock()
+                    .unwrap()
+                    .push(rewound.cursor_id);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
@@ -379,7 +382,11 @@ async fn v2_session_rewind_is_reported_before_the_response() {
                 opened.session.rewind("cur_1").block_task().await?,
                 v2::RewindSessionResponse::new()
             );
-            assert_eq!(*rewound.lock().unwrap(), vec![v2::CursorId::new("cur_1")]);
+            // The update is handled before the response resolves.
+            assert_eq!(
+                *rewound_cursors.lock().unwrap(),
+                vec![v2::CursorId::new("cur_1")]
+            );
             Ok(())
         });
 

@@ -7,9 +7,11 @@ pub(crate) const EVENT_STREAM_MIME_TYPE: &str = "text/event-stream";
 #[cfg(feature = "server")]
 pub(crate) const JSON_MIME_TYPE: &str = "application/json";
 
-/// Whether the method's params require `sessionId`, in v1 or v2.
+/// Returns whether `method` needs a session ID, sent as the `Acp-Session-Id`
+/// header or as `params.sessionId`.
 ///
-/// `session/options` is not listed: its `sessionId` is optional.
+/// These are the agent methods whose params require `sessionId` in v1 or v2.
+/// `session/options` is not one of them, because its `sessionId` is optional.
 pub(crate) fn method_requires_session_header(method: &str) -> bool {
     matches!(
         method,
@@ -268,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn all_session_scoped_client_methods_require_session_header() {
+    fn only_session_scoped_methods_require_a_session_id() {
         for method in [
             "session/archive",
             "session/cancel",
@@ -300,7 +302,7 @@ mod tests {
         ] {
             assert!(
                 !method_requires_session_header(method),
-                "{method} does not require a session ID"
+                "{method} should not require a session ID"
             );
         }
     }

@@ -1,5 +1,5 @@
 //! Checks the changes from schema 1.25. With `unstable_session_rewind`,
-//! `session/rewind` is a typed request, and the Agent reports the rewind with
+//! `session/rewind` is a typed request, and the agent reports the rewind with
 //! a `session_rewound` session update before it responds.
 #![cfg(feature = "unstable_session_rewind")]
 
@@ -42,7 +42,10 @@ async fn v1_client_rewinds_and_receives_session_rewound() {
                 .send_request(v1::RewindSessionRequest::new("sess_1", "cur_1"))
                 .block_task()
                 .await?;
-            let update = updates_rx.next().await.expect("a session_rewound update");
+            let update = updates_rx
+                .next()
+                .await
+                .expect("the agent should send a session_rewound update");
             assert_eq!(
                 update,
                 v1::SessionUpdate::SessionRewound(v1::SessionRewound::new("cur_1"))

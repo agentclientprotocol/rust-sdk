@@ -432,8 +432,9 @@ where
 /// obtain a command handle for the fork or `on_proxy_session_start` to forward
 /// setup through a proxy.
 ///
-/// The response carries none of the copied history. To show it, resume the
-/// new session with [`v2::ConnectionTo::resume_session_from`](crate::v2::ConnectionTo::resume_session_from)
+/// The fork response carries none of the copied history. To show that history,
+/// resume the new session with
+/// [`v2::ConnectionTo::resume_session_from`](crate::v2::ConnectionTo::resume_session_from)
 /// and [`v2::schema::ReplayFrom::Start`](v2::ReplayFrom::Start).
 ///
 /// This type is available with the `unstable_session_fork` feature. With
@@ -1016,20 +1017,23 @@ where
         )
     }
 
-    /// Rewind the session to the position of the cursor that `cursor_id`
-    /// names.
+    /// Rewind the session to the cursor that `cursor_id` names.
     ///
-    /// The agent removes the session's history after that position. The
-    /// session keeps its ID. Only send a cursor whose `capabilities` include
-    /// `rewind`. The agent advertises that only to a client that advertises
-    /// the `session.rewind` capability. The agent rejects any other cursor
-    /// with `-32602`.
+    /// The agent removes the session's history after the cursor's position.
+    /// The session keeps its ID. A rewind does not restore files.
     ///
-    /// The agent cancels running foreground work as if `session/cancel` had
-    /// been sent, and stops background work that the removed history started.
-    /// It sends a `session_rewound` update before it responds. That update
-    /// invalidates the named cursor and every cursor anchored to a removed
-    /// entity. A rewind does not restore files.
+    /// Pass a cursor whose `capabilities` include `rewind`. The agent rejects
+    /// any other cursor with `-32602` (Invalid params). An agent offers
+    /// `rewind` on its cursors only to a client that advertises the
+    /// `session.rewind` capability in `initialize`.
+    ///
+    /// If foreground work is running, the agent cancels it as if
+    /// `session/cancel` had been sent. It also stops background work that the
+    /// removed history started. Before it responds, the agent sends a
+    /// `session_rewound` update. That update invalidates the cursor it names
+    /// and every cursor anchored to a removed entity.
+    ///
+    /// This helper is available with the `unstable_session_rewind` feature.
     ///
     /// See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
     #[cfg(feature = "unstable_session_rewind")]

@@ -73,7 +73,8 @@ unstable_session_archive = ["agent-client-protocol-schema/unstable_session_archi
 unstable_session_cursors = ["agent-client-protocol-schema/unstable_session_cursors"]
 unstable_session_fork = ["agent-client-protocol-schema/unstable_session_fork"]
 unstable_session_options = ["agent-client-protocol-schema/unstable_session_options"]
-# Rewinding names its position with a session cursor, as in the schema crate.
+# `session/rewind` takes a session cursor, so this also turns on
+# `unstable_session_cursors`, as the schema crate's feature does.
 unstable_session_rewind = [
     "unstable_session_cursors",
     "agent-client-protocol-schema/unstable_session_rewind",

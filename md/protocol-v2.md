@@ -1808,24 +1808,26 @@ The other changes in this release are wording only.
 ### Schema 1.25
 
 Schema 1.25 adds session rewind under the new `unstable_session_rewind`
-feature, and a link on quota pools.
+feature, and a `url` on quota pools.
 
-With `unstable_session_rewind`, a client rewinds a session to a session
-cursor in v1 and v2. The session keeps its ID, and the history after the
-cursor's position is removed. The feature enables `unstable_session_cursors`.
-See the [RFD](https://agentclientprotocol.com/rfds/session-rewind).
+With `unstable_session_rewind`, a client can rewind a session to a session
+cursor, in v1 and v2. The agent removes the history after the cursor's
+position, and the session keeps its ID. The feature turns on
+`unstable_session_cursors`. See the
+[RFD](https://agentclientprotocol.com/rfds/session-rewind).
 
 - `RewindSessionRequest` and `RewindSessionResponse` (`session/rewind`). The
   request takes the session ID and a required `cursor_id`.
 - `SessionUpdate::SessionRewound` (`session_rewound`) reports a rewind and
-  names the cursor of the rewind point.
-- `CursorCapabilities::rewind` (`CursorRewindCapabilities`) says that
-  `session/rewind` accepts the cursor. There is no agent capability in
+  names the cursor that the session was rewound to.
+- `CursorCapabilities::rewind` (`CursorRewindCapabilities`) marks a cursor
+  that `session/rewind` accepts. The agent advertises no rewind capability in
   `initialize`.
 - `ClientSessionCapabilities::rewind` (`SessionRewindCapabilities`) says that
   the client handles `session_rewound`. A v1 client that advertises it also
-  advertises `session.cursors`. In v2, `ClientCapabilities::session` now also
-  exists with this feature alone.
+  advertises `session.cursors`. In v2, `ClientCapabilities::session` used to
+  need `unstable_prompt_suggestions` or `unstable_agent_skills`. It now also
+  exists with `unstable_session_rewind`.
 
 For an agent:
 
@@ -1843,9 +1845,9 @@ For an agent:
   background work that the removed history started.
 - Send `session_rewound` on each connection where the session is active and
   the client advertises the capability. For a `session/rewind` request, send
-  it before the response. After it, send no update for a removed entity. The
-  cursor it names and every cursor anchored to a removed entity are no longer
-  valid, and you send no `cursor_update` for them.
+  it before the response. The update invalidates the cursor it names and every
+  cursor anchored to a removed entity. Send no `cursor_update` for those
+  cursors, and no update for a removed entity.
 - When you rewind a session on your own, for example for an undo command,
   send the same update with a cursor you announced. That cursor does not need
   `capabilities.rewind`. Avoid rewinding on your own for a client that does
@@ -1857,21 +1859,21 @@ For a client:
 
 - Send `session/rewind` only with a cursor that currently advertises
   `capabilities.rewind`. You do not need to stop the session's work first.
-  In v2, `v2::ActiveSession::rewind` sends it for the session.
+  In v2, `v2::ActiveSession::rewind` sends the request.
 - When `session_rewound` arrives, remove every entity after the cursor's
   position from your copy of the session, and discard the cursors it
   invalidates. In v1, also remove your own copy of every prompt after that
   position that the agent did not report.
 - The update arrives before the `session/rewind` response. Send
   `session/prompt` after the response to continue from the remaining history.
-- In v2, you can send the request again with the same parameters when its
-  response was lost. A retry after the rewind took effect gets `-32602`,
-  because the rewind invalidated the cursor.
+- In v2, if the response is lost, you can send the same request again. If
+  the first request already took effect, the retry gets `-32602`, because the
+  rewind invalidated the cursor.
 
 With `unstable_quota`, `QuotaPool::url` is the absolute URL of a page where
 the user can see the pool's usage or manage its limits. A client can show it
-as a link, next to the pool or on a `-32003` error that names the pool. The
-link comes from the agent, so the rules in [Rendering Agent
+as a link next to the pool, or with a `-32003` (Quota exceeded) error that
+names the pool. The link comes from the agent, so the rules in [Rendering Agent
 content](https://agentclientprotocol.com/protocol/v2/security#rendering-agent-content)
 apply to it.
 
@@ -1879,12 +1881,12 @@ Two unstable rules changed without a type change:
 
 - With `unstable_session_fork`, the `session/fork` response carries none of
   the copied history. A client that shows that history replays the new
-  session, with `session/load` in v1 and with `session/resume` with
-  `replay_from` in v2. A v1 agent that advertises `sessionCapabilities.fork`
+  session. In v1 it calls `session/load`, and in v2 it calls `session/resume`
+  with `replay_from`. A v1 agent that advertises `sessionCapabilities.fork`
   should also advertise `loadSession`. In v2, the new session starts with no
   background work.
-- With `unstable_session_options`, a v1 client can also send `session_id` on
-  `session/options` when the agent supports `session/fork`, to show the
-  options before a fork.
+- With `unstable_session_options`, a v1 client can now also send `session_id`
+  on `session/options` when the agent supports `session/fork`. Before, it
+  needed `loadSession` or `sessionCapabilities.resume`.
 
 The other changes in this release are wording only.
