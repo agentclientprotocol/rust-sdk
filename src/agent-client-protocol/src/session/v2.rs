@@ -1016,6 +1016,33 @@ where
         )
     }
 
+    /// Rewind the session to the position of the cursor that `cursor_id`
+    /// names.
+    ///
+    /// The agent removes the session's history after that position. The
+    /// session keeps its ID. Only send a cursor whose `capabilities` include
+    /// `rewind`. The agent advertises that only to a client that advertises
+    /// the `session.rewind` capability. The agent rejects any other cursor
+    /// with `-32602`.
+    ///
+    /// The agent cancels running foreground work as if `session/cancel` had
+    /// been sent, and stops background work that the removed history started.
+    /// It sends a `session_rewound` update before it responds. That update
+    /// invalidates the named cursor and every cursor anchored to a removed
+    /// entity. A rewind does not restore files.
+    ///
+    /// See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+    #[cfg(feature = "unstable_session_rewind")]
+    pub fn rewind(
+        &self,
+        cursor_id: impl Into<v2::CursorId>,
+    ) -> SentRequest<v2::RewindSessionResponse, V2> {
+        self.connection.send_request_to(
+            Agent,
+            v2::RewindSessionRequest::new(self.session_id.clone(), cursor_id),
+        )
+    }
+
     /// Close the remote session and release its resources.
     ///
     /// The agent cancels the session's ongoing work as if `session/cancel` had

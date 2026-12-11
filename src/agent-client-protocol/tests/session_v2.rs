@@ -311,6 +311,84 @@ async fn v2_fork_builder_uses_the_forked_response_id_and_preserves_the_response(
         .expect("v2 fork builder test failed");
 }
 
+#[cfg(feature = "unstable_session_rewind")]
+#[tokio::test(flavor = "current_thread")]
+async fn v2_session_rewind_is_reported_before_the_response() {
+    let agent = Agent
+        .v2()
+        .on_receive_request(
+            async |request: v2::InitializeRequest,
+                   responder: Responder<v2::InitializeResponse, agent_client_protocol::V2>,
+                   _connection: agent_client_protocol::v2::ConnectionTo<Client>| {
+                responder.respond(initialize_response(request.protocol_version))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async |_request: v2::NewSessionRequest,
+                   responder: Responder<v2::NewSessionResponse, agent_client_protocol::V2>,
+                   _connection: agent_client_protocol::v2::ConnectionTo<Client>| {
+                responder.respond(v2::NewSessionResponse::new("rewind-session"))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async |request: v2::RewindSessionRequest,
+                   responder: Responder<v2::RewindSessionResponse, agent_client_protocol::V2>,
+                   connection: agent_client_protocol::v2::ConnectionTo<Client>| {
+                assert_eq!(request.session_id, v2::SessionId::new("rewind-session"));
+                connection.send_notification(v2::UpdateSessionNotification::new(
+                    request.session_id,
+                    v2::SessionUpdate::SessionRewound(v2::SessionRewound::new(request.cursor_id)),
+                ))?;
+                responder.respond(v2::RewindSessionResponse::new())
+            },
+            agent_client_protocol::on_receive_request!(),
+        );
+
+    let rewound = Arc::new(Mutex::new(Vec::new()));
+    let rewound_handler = rewound.clone();
+    let client = Client
+        .v2()
+        .on_receive_notification(
+            async move |update: v2::UpdateSessionNotification,
+                        _connection: agent_client_protocol::v2::ConnectionTo<Agent>| {
+                let v2::SessionUpdate::SessionRewound(rewound) = update.update else {
+                    panic!("unexpected update: {:?}", update.update);
+                };
+                rewound_handler.lock().unwrap().push(rewound.cursor_id);
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .connect_with(agent, async move |connection| {
+            connection
+                .send_request(v2::InitializeRequest::new(
+                    ProtocolVersion::V2,
+                    implementation(),
+                ))
+                .block_task()
+                .await?;
+            let opened = connection
+                .build_session(cwd()?)
+                .start_session()
+                .block_task()
+                .await?;
+
+            assert_eq!(
+                opened.session.rewind("cur_1").block_task().await?,
+                v2::RewindSessionResponse::new()
+            );
+            assert_eq!(*rewound.lock().unwrap(), vec![v2::CursorId::new("cur_1")]);
+            Ok(())
+        });
+
+    tokio::time::timeout(TIMEOUT, client)
+        .await
+        .expect("v2 session rewind test timed out")
+        .expect("v2 session rewind test failed");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v2_session_cancellation_completes_at_cancelled_idle() {
     let agent = Agent

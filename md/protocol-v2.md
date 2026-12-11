@@ -1857,6 +1857,7 @@ For a client:
 
 - Send `session/rewind` only with a cursor that currently advertises
   `capabilities.rewind`. You do not need to stop the session's work first.
+  In v2, `v2::ActiveSession::rewind` sends it for the session.
 - When `session_rewound` arrives, remove every entity after the cursor's
   position from your copy of the session, and discard the cursors it
   invalidates. In v1, also remove your own copy of every prompt after that
