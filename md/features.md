@@ -260,6 +260,16 @@ codes is new: `-32004` (Overloaded), which is `ErrorCode::OVERLOADED` and
 patch fields, and `UsageUpdate::new` takes no arguments. See
 [Schema 1.24](./protocol-v2.md#schema-124).
 
+Schema 1.25 adds `unstable_session_rewind`, which is also included in
+`unstable` and turns on `unstable_session_cursors`. It exposes `session/rewind`,
+the `session_rewound` session update, the `rewind` capability on session
+cursors, and the client's `session.rewind` capability in v1 and draft v2. In
+draft v2, `v2::ActiveSession::rewind` sends the request for a session. A client
+rewinds only to a cursor that advertises `capabilities.rewind`, and an agent
+sends `session_rewound` only to a client that advertises `session.rewind`.
+Under `unstable_quota`, a quota pool can carry a `url`. See
+[Schema 1.25](./protocol-v2.md#schema-125).
+
 The schema's `unstable_proxy_chains` feature is not an SDK feature: the SDK
 always enables it, because the `Proxy` and `Conductor` roles and the conductor
 crate use its `proxy/initialize` and `proxy/successor` types.

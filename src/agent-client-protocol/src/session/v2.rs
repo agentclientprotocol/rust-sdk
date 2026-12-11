@@ -432,6 +432,11 @@ where
 /// obtain a command handle for the fork or `on_proxy_session_start` to forward
 /// setup through a proxy.
 ///
+/// The fork response carries none of the copied history. To show that history,
+/// resume the new session with
+/// [`v2::ConnectionTo::resume_session_from`](crate::v2::ConnectionTo::resume_session_from)
+/// and [`v2::schema::ReplayFrom::Start`](v2::ReplayFrom::Start).
+///
 /// This type is available with the `unstable_session_fork` feature. With
 /// `unstable_mcp_over_acp` as well, `with_mcp_server` attaches an MCP server to
 /// the forked session.
@@ -1009,6 +1014,36 @@ where
         self.connection.send_request_to(
             Agent,
             v2::SetSessionConfigOptionRequest::new(self.session_id.clone(), config_id, value),
+        )
+    }
+
+    /// Rewind the session to the cursor that `cursor_id` names.
+    ///
+    /// The agent removes the session's history after the cursor's position.
+    /// The session keeps its ID. A rewind does not restore files.
+    ///
+    /// Pass a cursor whose `capabilities` include `rewind`. The agent rejects
+    /// any other cursor with `-32602` (Invalid params). An agent offers
+    /// `rewind` on its cursors only to a client that advertises the
+    /// `session.rewind` capability in `initialize`.
+    ///
+    /// If foreground work is running, the agent cancels it as if
+    /// `session/cancel` had been sent. It also stops background work that the
+    /// removed history started. Before it responds, the agent sends a
+    /// `session_rewound` update. That update invalidates the cursor it names
+    /// and every cursor anchored to a removed entity.
+    ///
+    /// This helper is available with the `unstable_session_rewind` feature.
+    ///
+    /// See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+    #[cfg(feature = "unstable_session_rewind")]
+    pub fn rewind(
+        &self,
+        cursor_id: impl Into<v2::CursorId>,
+    ) -> SentRequest<v2::RewindSessionResponse, V2> {
+        self.connection.send_request_to(
+            Agent,
+            v2::RewindSessionRequest::new(self.session_id.clone(), cursor_id),
         )
     }
 

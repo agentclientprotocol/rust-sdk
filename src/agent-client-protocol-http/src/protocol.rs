@@ -7,19 +7,30 @@ pub(crate) const EVENT_STREAM_MIME_TYPE: &str = "text/event-stream";
 #[cfg(feature = "server")]
 pub(crate) const JSON_MIME_TYPE: &str = "application/json";
 
+/// Returns whether `method` needs a session ID, sent as the `Acp-Session-Id`
+/// header or as `params.sessionId`.
+///
+/// These are the agent methods whose params require `sessionId` in v1 or v2.
+/// `session/options` is not one of them, because its `sessionId` is optional.
 pub(crate) fn method_requires_session_header(method: &str) -> bool {
     matches!(
         method,
-        "session/prompt"
+        "session/archive"
             | "session/cancel"
             | "session/close"
             | "session/delete"
             | "session/fork"
             | "session/load"
+            | "session/prompt"
             | "session/resume"
+            | "session/rewind"
             | "session/set_config_option"
             | "session/set_mode"
-            | "session/set_model"
+            | "session/set_title"
+            | "session/status"
+            | "session/unarchive"
+            | "terminal/cancel"
+            | "tool_call/cancel"
     )
 }
 
@@ -259,8 +270,9 @@ mod tests {
     }
 
     #[test]
-    fn all_session_scoped_client_methods_require_session_header() {
+    fn only_session_scoped_methods_require_a_session_id() {
         for method in [
+            "session/archive",
             "session/cancel",
             "session/close",
             "session/delete",
@@ -268,13 +280,29 @@ mod tests {
             "session/load",
             "session/prompt",
             "session/resume",
+            "session/rewind",
             "session/set_config_option",
             "session/set_mode",
-            "session/set_model",
+            "session/set_title",
+            "session/status",
+            "session/unarchive",
+            "terminal/cancel",
+            "tool_call/cancel",
         ] {
             assert!(
                 method_requires_session_header(method),
                 "{method} should require Acp-Session-Id or params.sessionId"
+            );
+        }
+        for method in [
+            "initialize",
+            "session/new",
+            "session/list",
+            "session/options",
+        ] {
+            assert!(
+                !method_requires_session_header(method),
+                "{method} should not require a session ID"
             );
         }
     }
