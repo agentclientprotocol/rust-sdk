@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [5.9.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.8.0...agent-client-protocol-http-v5.9.0) - 2026-12-11
+
+### Added
+
+- *(acp)* adopt schema 1.25.0 with unstable session rewind ([#555](https://github.com/agentclientprotocol/rust-sdk/pull/555))
+
 ## [5.7.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.6.1...agent-client-protocol-http-v5.7.0) - 2026-12-07
 
 ### Fixed
