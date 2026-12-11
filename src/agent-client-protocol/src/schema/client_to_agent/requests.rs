@@ -21,6 +21,8 @@ use crate::v1::schema::{
 use crate::v1::schema::{ForkSessionRequest, ForkSessionResponse};
 #[cfg(feature = "unstable_quota")]
 use crate::v1::schema::{QuotaStatusRequest, QuotaStatusResponse};
+#[cfg(feature = "unstable_session_rewind")]
+use crate::v1::schema::{RewindSessionRequest, RewindSessionResponse};
 #[cfg(feature = "unstable_session_options")]
 use crate::v1::schema::{SessionOptionsRequest, SessionOptionsResponse};
 #[cfg(feature = "unstable_session_status")]
@@ -68,6 +70,12 @@ impl_jsonrpc_request!(
 
 #[cfg(feature = "unstable_session_fork")]
 impl_jsonrpc_request!(ForkSessionRequest, ForkSessionResponse, "session/fork");
+#[cfg(feature = "unstable_session_rewind")]
+impl_jsonrpc_request!(
+    RewindSessionRequest,
+    RewindSessionResponse,
+    "session/rewind"
+);
 #[cfg(feature = "unstable_session_archive")]
 impl_jsonrpc_request!(
     ArchiveSessionRequest,

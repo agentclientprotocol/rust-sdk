@@ -120,6 +120,12 @@ impl_v2_jsonrpc_request!(
     v2::ForkSessionResponse,
     "session/fork"
 );
+#[cfg(feature = "unstable_session_rewind")]
+impl_v2_jsonrpc_request!(
+    v2::RewindSessionRequest,
+    v2::RewindSessionResponse,
+    "session/rewind"
+);
 #[cfg(feature = "unstable_session_archive")]
 impl_v2_jsonrpc_request!(
     v2::ArchiveSessionRequest,

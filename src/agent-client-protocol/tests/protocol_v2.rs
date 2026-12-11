@@ -915,6 +915,15 @@ fn sdk_supported_v2_method_surface_is_jsonrpc_mapped() -> Result<(), Error> {
         v2::ForkSessionResponse::new("forked-session")
     );
 
+    #[cfg(feature = "unstable_session_rewind")]
+    assert_client_request!(
+        RewindSessionRequest,
+        RewindSessionResponse,
+        "session/rewind",
+        v2::RewindSessionRequest::new("session-1", "cursor-1"),
+        v2::RewindSessionResponse::new()
+    );
+
     #[cfg(feature = "unstable_llm_providers")]
     {
         assert_client_request!(

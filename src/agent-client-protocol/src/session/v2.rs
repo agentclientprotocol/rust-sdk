@@ -432,6 +432,10 @@ where
 /// obtain a command handle for the fork or `on_proxy_session_start` to forward
 /// setup through a proxy.
 ///
+/// The response carries none of the copied history. To show it, resume the
+/// new session with [`v2::ConnectionTo::resume_session_from`](crate::v2::ConnectionTo::resume_session_from)
+/// and [`v2::schema::ReplayFrom::Start`](v2::ReplayFrom::Start).
+///
 /// This type is available with the `unstable_session_fork` feature. With
 /// `unstable_mcp_over_acp` as well, `with_mcp_server` attaches an MCP server to
 /// the forked session.
