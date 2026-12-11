@@ -1,6 +1,6 @@
 [package]
 name = "agent-client-protocol-derive"
-version = "5.8.0"
+version = "5.9.0"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
