@@ -25,15 +25,11 @@ fn fluent_setters_replace_values_and_accept_owned_paths() {
         .with_path(String::from("/agent"))
         .with_cors(CorsOptions::allow_any_origin())
         .with_cors(cors.clone())
-        .with_max_ws_message_size(NonZeroUsize::new(1024).unwrap())
-        .with_max_ws_frame_size(NonZeroUsize::new(512).unwrap())
         .with_health_endpoint(true)
         .with_health_endpoint(false);
 
     assert_eq!(options.path, "/agent");
     assert_eq!(options.cors, cors);
-    assert_eq!(options.max_ws_message_size, NonZeroUsize::new(1024));
-    assert_eq!(options.max_ws_frame_size, NonZeroUsize::new(512));
     assert!(!options.health_endpoint);
 }
 

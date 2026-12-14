@@ -3,11 +3,10 @@ use std::{num::NonZeroUsize, sync::Arc};
 use agent_client_protocol::{Client, ConnectTo};
 use axum::{
     Router,
-    extract::WebSocketUpgrade,
-    extract::ws::rejection::WebSocketUpgradeRejection,
+    extract::{State, WebSocketUpgrade, ws::rejection::WebSocketUpgradeRejection},
     http::{HeaderName, HeaderValue, Method, StatusCode, header, header::InvalidHeaderValue},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{get, post},
 };
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
@@ -88,21 +87,17 @@ impl ServerOptions {
         self
     }
 
-    /// Set the maximum incoming WebSocket message size in bytes, including
-    /// all fragments. A larger message disconnects the client before ACP
-    /// parses it.
-    ///
-    /// To also limit how much data can be buffered for one frame, set
-    /// [`Self::with_max_ws_frame_size`] at or below this limit.
+    /// Disconnect clients whose WebSocket messages exceed `bytes` across all
+    /// fragments. To bound individual frames, set [`Self::with_max_ws_frame_size`]
+    /// at or below this limit.
     #[must_use]
     pub fn with_max_ws_message_size(mut self, bytes: NonZeroUsize) -> Self {
         self.max_ws_message_size = Some(bytes);
         self
     }
 
-    /// Set the maximum incoming WebSocket frame payload size in bytes.
-    /// A larger frame disconnects the client. A message can span multiple
-    /// frames up to the [message limit](Self::max_ws_message_size).
+    /// Disconnect clients whose WebSocket frame payloads exceed `bytes`.
+    /// A message can span frames up to the [message limit](Self::max_ws_message_size).
     #[must_use]
     pub fn with_max_ws_frame_size(mut self, bytes: NonZeroUsize) -> Self {
         self.max_ws_frame_size = Some(bytes);
@@ -243,14 +238,6 @@ impl CorsOptions {
     }
 }
 
-#[derive(Clone)]
-struct ServerState {
-    registry: Arc<ConnectionRegistry>,
-    cors: CorsOptions,
-    max_ws_message_size: Option<NonZeroUsize>,
-    max_ws_frame_size: Option<NonZeroUsize>,
-}
-
 /// Serves ACP agents over HTTP/SSE and WebSocket as an [`axum::Router`].
 ///
 /// [`Self::new`] takes a factory that builds one agent component per
@@ -362,32 +349,22 @@ impl AcpHttpServer {
     /// or if it is `/health` while [`ServerOptions::health_endpoint`] is
     /// enabled. These are the conditions under which [`Router::route`] panics.
     pub fn into_router(self) -> Router {
-        let registry = self.registry.clone();
-        let path = self.options.path.clone();
-        let cors = self.options.cors.clone();
-        let state = ServerState {
-            registry: registry.clone(),
-            cors: cors.clone(),
-            max_ws_message_size: self.options.max_ws_message_size,
-            max_ws_frame_size: self.options.max_ws_frame_size,
-        };
-
+        let server = Arc::new(self);
+        let options = &server.options;
         let mut router = Router::new()
             .route(
-                &path,
-                post(crate::http_server::handle_post).with_state(registry.clone()),
+                &options.path,
+                post(crate::http_server::handle_post)
+                    .delete(crate::http_server::handle_delete)
+                    .with_state(server.registry.clone()),
             )
-            .route(&path, get(handle_get).with_state(state))
-            .route(
-                &path,
-                delete(crate::http_server::handle_delete).with_state(registry),
-            );
+            .route(&options.path, get(handle_get).with_state(server.clone()));
 
-        if self.options.health_endpoint {
+        if options.health_endpoint {
             router = router.route("/health", get(health));
         }
 
-        if let Some(allow_origin) = cors.allow_origin_layer() {
+        if let Some(allow_origin) = options.cors.allow_origin_layer() {
             router = router.layer(default_cors(allow_origin));
         }
 
@@ -421,27 +398,28 @@ fn default_cors(allow_origin: AllowOrigin) -> CorsLayer {
 
 async fn handle_get(
     ws_upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
-    axum::extract::State(state): axum::extract::State<ServerState>,
+    State(server): State<Arc<AcpHttpServer>>,
     request: axum::http::Request<axum::body::Body>,
 ) -> Response {
-    match ws_upgrade {
-        Ok(mut ws) => {
-            if !state
-                .cors
-                .allows_origin(request.headers().get(header::ORIGIN))
-            {
-                return (StatusCode::FORBIDDEN, "WebSocket origin not allowed").into_response();
-            }
-            if let Some(max) = state.max_ws_message_size {
-                ws = ws.max_message_size(max.get());
-            }
-            if let Some(max) = state.max_ws_frame_size {
-                ws = ws.max_frame_size(max.get());
-            }
-            crate::websocket_server::handle_ws_upgrade(state.registry, ws)
-        }
-        Err(_) => crate::http_server::handle_get(state.registry, request).await,
+    let registry = server.registry.clone();
+    let Ok(mut ws) = ws_upgrade else {
+        return crate::http_server::handle_get(registry, request).await;
+    };
+
+    let options = &server.options;
+    if !options
+        .cors
+        .allows_origin(request.headers().get(header::ORIGIN))
+    {
+        return (StatusCode::FORBIDDEN, "WebSocket origin not allowed").into_response();
     }
+    if let Some(max) = options.max_ws_message_size {
+        ws = ws.max_message_size(max.get());
+    }
+    if let Some(max) = options.max_ws_frame_size {
+        ws = ws.max_frame_size(max.get());
+    }
+    crate::websocket_server::handle_ws_upgrade(registry, ws)
 }
 
 #[cfg(test)]

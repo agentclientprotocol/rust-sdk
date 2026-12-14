@@ -157,27 +157,24 @@ and update syntax.
 
 ### Incoming WebSocket size limits
 
-The server accepts messages up to 64 MiB and individual frame payloads up to
-16 MiB by default. To set smaller limits, pass sizes in bytes. This example
-allows a 4 MiB message split across frames of at most 1 MiB each.
+Leaving either limit at `None` keeps axum's default of 64 MiB per message
+or 16 MiB per frame. This example allows a 4 MiB message split across frames
+of at most 1 MiB each.
 
 ```rust
 use std::num::NonZeroUsize;
-use agent_client_protocol_http::ServerOptions;
+use agent_client_protocol_http::{AcpHttpServer, ServerOptions};
 
 let options = ServerOptions::default()
     .with_max_ws_message_size(NonZeroUsize::new(4 * 1024 * 1024).unwrap())
     .with_max_ws_frame_size(NonZeroUsize::new(1024 * 1024).unwrap());
+let app = AcpHttpServer::new(|| my_agent()).with_options(options).into_router();
 ```
 
-Pass these options to `AcpHttpServer::with_options`. The two limits are
-independent. Leaving either field at `None` keeps axum's default for that
-limit. The server reads a frame before checking the total message size, so
-set the frame limit at or below the message limit to bound individual frames.
-
-Exceeding either limit disconnects the client before the message reaches the
-agent. These limits apply only to incoming WebSocket traffic. HTTP request
-bodies and outgoing messages are unaffected.
+The server buffers a frame before checking the total message size, so set
+the frame limit at or below the message limit. Exceeding either disconnects
+the client before the message reaches the agent. HTTP requests and outgoing
+messages are unaffected.
 
 ### Browser authentication and credential policy
 
