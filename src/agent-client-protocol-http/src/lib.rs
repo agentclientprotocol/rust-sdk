@@ -6,7 +6,7 @@
 //!   creates a connection and returns its `Acp-Connection-Id`.
 //! - `GET` with `Accept: text/event-stream` streams agent-to-client messages
 //!   over SSE, one stream per connection plus one per session.
-//! - `GET` with a WebSocket upgrade carries both directions as text frames.
+//! - `GET` with a WebSocket upgrade carries JSON-RPC text messages in both directions.
 //! - `DELETE` closes the connection.
 //!
 //! Neither side is enabled by default. Enable the one you need:
@@ -18,10 +18,10 @@
 //!   [`HttpClient::from_http_client`] take reqwest types, and
 //!   [`HttpClientError::Reqwest`] holds a `reqwest::Error`, so add a matching
 //!   `reqwest` dependency to customize the HTTP client or inspect that error.
-//! - `server`: [`AcpHttpServer`] turns an agent factory into an
-//!   `axum::Router` to mount in your axum application. [`ServerOptions`] and
-//!   [`CorsOptions`] configure the endpoint path, the `/health` route, and
-//!   browser origins.
+//! - `server`: [`AcpHttpServer`] turns an agent factory into an `axum::Router`.
+//!   Use [`ServerOptions`] to configure the endpoint path, the `/health` route,
+//!   and [incoming WebSocket size limits](ServerOptions#incoming-websocket-size-limits).
+//!   Use [`CorsOptions`] to specify which browser origins can connect.
 //!
 //! The transport carries JSON-RPC messages unchanged, so it serves ACP v1, v2,
 //! or both through `AgentProtocolRouter`.

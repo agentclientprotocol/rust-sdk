@@ -5,10 +5,11 @@
 - `POST /acp` with `initialize` creates a connection and returns `Acp-Connection-Id`.
 - Later `POST /acp` requests include `Acp-Connection-Id`; session-scoped requests also include `Acp-Session-Id` or `params.sessionId`.
 - `GET /acp` with `Accept: text/event-stream` streams agent messages over SSE. Use a connection-level stream for connection-scoped messages and per-session streams for session-scoped messages.
-- `GET /acp` with a WebSocket upgrade uses text frames for JSON-RPC messages.
+- `GET /acp` with a WebSocket upgrade carries JSON-RPC text messages in both directions.
 - `DELETE /acp` tears down the connection.
 
-`POST /acp` request bodies are limited to 16 MiB.
+`POST /acp` request bodies are limited to 16 MiB. [Incoming WebSocket size
+limits](#incoming-websocket-size-limits) are configured separately.
 
 ## Diagnostic Privacy
 
@@ -32,8 +33,8 @@ rejects them in both protocol versions:
   `400 Bad Request` with a single JSON-RPC error body: `-32600`
   (`Invalid Request`) with `id: null`. None of its entries is forwarded, and no
   connection is created.
-- A WebSocket text frame that is a JSON array gets that error as one text frame,
-  and none of its entries is forwarded.
+- A WebSocket text message containing a JSON array gets the same error in one
+  reply. The server forwards none of the entries.
 - `HttpClient` sends every message individually. A JSON array received from the
   server, in an SSE event or a POST response body, is treated as a malformed
   message.
@@ -135,8 +136,13 @@ let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
 axum::serve(listener, app).await?;
 ```
 
-Cross-origin browser access is disabled by default. Enable it by allowlisting
-the browser origins that should be able to access the ACP endpoint:
+By default, the server exposes `/acp` and `/health` and disables cross-origin
+browser access. Start with `ServerOptions::default()` and use the setters or
+update the public fields directly. If you used struct literals in an older
+version, see the [configuration migration guide](./migration-config-api.md).
+
+For example, this server allows a browser app running on `http://localhost:5173`
+to access the ACP endpoint.
 
 ```rust
 use agent_client_protocol_http::{AcpHttpServer, CorsOptions, ServerOptions};
@@ -149,11 +155,42 @@ let app = AcpHttpServer::new(|| my_agent())
     .into_router();
 ```
 
-`ServerOptions` is non-exhaustive. Start from `ServerOptions::default()` and use
-`with_path(...)`, `with_cors(...)`, and `with_health_endpoint(...)`; its fields
-remain public for reading and mutation. Defaults remain `/acp`, disabled CORS,
-and an enabled `/health` endpoint. See the [config API migration](./migration-config-api.md)
-for replacing struct literals and update syntax.
+### Incoming WebSocket size limits
+
+A WebSocket message can span several frames. By default, axum allows up to
+64 MiB per message and 16 MiB per frame. You can set either limit in bytes.
+Leaving a limit at `None` keeps its default.
+
+This example uses `Agent` from the `agent-client-protocol` crate. Replace
+`|| Agent.v1()` with your own agent factory.
+
+```rust
+use std::num::NonZeroUsize;
+
+use agent_client_protocol::Agent;
+use agent_client_protocol_http::{AcpHttpServer, ServerOptions};
+
+const MIB: usize = 1024 * 1024;
+
+let options = ServerOptions::default()
+    .with_max_websocket_message_size(NonZeroUsize::new(4 * MIB).unwrap())
+    .with_max_websocket_frame_size(NonZeroUsize::new(MIB).unwrap());
+
+let app = AcpHttpServer::new(|| Agent.v1())
+    .with_options(options)
+    .into_router();
+```
+
+With these settings, a 4 MiB message fits in four 1 MiB frames. Sending the
+same message in two 2 MiB frames exceeds the frame limit.
+
+The server reads each frame before checking the total message size. To limit
+how much data it buffers for one frame, set the frame limit at or below the
+message limit.
+
+If a client exceeds either limit, the server disconnects it before the
+message reaches the agent. The connection can end without a WebSocket close
+frame. These limits do not affect HTTP requests or outgoing messages.
 
 ### Browser authentication and credential policy
 
