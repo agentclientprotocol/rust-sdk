@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [5.10.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.9.0...agent-client-protocol-http-v5.10.0) - 2026-12-14
+
+### Added
+
+- *(http)* configure incoming WebSocket message and frame limits ([#560](https://github.com/agentclientprotocol/rust-sdk/pull/560))
+
 ## [5.9.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.8.0...agent-client-protocol-http-v5.9.0) - 2026-12-11
 
 ### Added
