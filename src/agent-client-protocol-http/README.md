@@ -16,8 +16,9 @@ agent-client-protocol-http = { version = "5", features = ["client"] }
 
 Cross-origin browser access is disabled by default. Configure `ServerOptions`
 with `CorsOptions::allow_origins(...)` to allow specific browser origins.
-Use `with_max_ws_message_size` and `with_max_ws_frame_size` on `ServerOptions`
-to [limit incoming WebSocket messages and frames](https://agentclientprotocol.github.io/rust-sdk/http-transport.html#incoming-websocket-size-limits).
+
+`ServerOptions` also lets you [limit incoming WebSocket messages and frames](https://agentclientprotocol.github.io/rust-sdk/http-transport.html#incoming-websocket-size-limits)
+independently. The server disconnects clients that exceed either limit.
 
 Core SDK request cancellation support is forwarded through this transport.
 

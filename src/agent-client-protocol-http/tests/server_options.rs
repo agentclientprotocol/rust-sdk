@@ -13,8 +13,8 @@ fn defaults_are_unchanged() {
     assert_eq!(options.path, "/acp");
     assert_eq!(options.cors, CorsOptions::disabled());
     assert!(options.health_endpoint);
-    assert_eq!(options.max_ws_message_size, None);
-    assert_eq!(options.max_ws_frame_size, None);
+    assert_eq!(options.max_websocket_message_size, None);
+    assert_eq!(options.max_websocket_frame_size, None);
 }
 
 #[test]
@@ -47,11 +47,11 @@ fn each_setter_preserves_other_defaults() {
     assert_eq!(health.path, "/acp");
     assert_eq!(health.cors, CorsOptions::disabled());
 
-    let message = ServerOptions::default().with_max_ws_message_size(NonZeroUsize::MIN);
-    assert_eq!(message.max_ws_frame_size, None);
+    let message_only = ServerOptions::default().with_max_websocket_message_size(NonZeroUsize::MIN);
+    assert_eq!(message_only.max_websocket_frame_size, None);
 
-    let frame = ServerOptions::default().with_max_ws_frame_size(NonZeroUsize::MIN);
-    assert_eq!(frame.max_ws_message_size, None);
+    let frame_only = ServerOptions::default().with_max_websocket_frame_size(NonZeroUsize::MIN);
+    assert_eq!(frame_only.max_websocket_message_size, None);
 }
 
 #[test]
