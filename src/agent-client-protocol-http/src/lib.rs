@@ -20,8 +20,8 @@
 //!   `reqwest` dependency to customize the HTTP client or inspect that error.
 //! - `server`: [`AcpHttpServer`] turns an agent factory into an
 //!   `axum::Router` to mount in your axum application. [`ServerOptions`] and
-//!   [`CorsOptions`] configure the endpoint path, the `/health` route, and
-//!   browser origins.
+//!   [`CorsOptions`] configure the endpoint path, the `/health` route, browser
+//!   origins, and incoming WebSocket size limits.
 //!
 //! The transport carries JSON-RPC messages unchanged, so it serves ACP v1, v2,
 //! or both through `AgentProtocolRouter`.

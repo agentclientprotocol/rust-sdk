@@ -149,11 +149,35 @@ let app = AcpHttpServer::new(|| my_agent())
     .into_router();
 ```
 
-`ServerOptions` is non-exhaustive. Start from `ServerOptions::default()` and use
-`with_path(...)`, `with_cors(...)`, and `with_health_endpoint(...)`; its fields
-remain public for reading and mutation. Defaults remain `/acp`, disabled CORS,
-and an enabled `/health` endpoint. See the [config API migration](./migration-config-api.md)
-for replacing struct literals and update syntax.
+`ServerOptions` is non-exhaustive. Start from `ServerOptions::default()` and
+use the setters or update the public fields directly. The server defaults to
+`/acp`, disabled CORS, and an enabled `/health` endpoint. See the
+[config API migration](./migration-config-api.md) for replacing struct literals
+and update syntax.
+
+### Incoming WebSocket size limits
+
+The server accepts messages up to 64 MiB and individual frame payloads up to
+16 MiB by default. To set smaller limits, pass sizes in bytes. This example
+allows a 4 MiB message split across frames of at most 1 MiB each.
+
+```rust
+use std::num::NonZeroUsize;
+use agent_client_protocol_http::ServerOptions;
+
+let options = ServerOptions::default()
+    .with_max_ws_message_size(NonZeroUsize::new(4 * 1024 * 1024).unwrap())
+    .with_max_ws_frame_size(NonZeroUsize::new(1024 * 1024).unwrap());
+```
+
+Pass these options to `AcpHttpServer::with_options`. The two limits are
+independent. Leaving either field at `None` keeps axum's default for that
+limit. The server reads a frame before checking the total message size, so
+set the frame limit at or below the message limit to bound individual frames.
+
+Exceeding either limit disconnects the client before the message reaches the
+agent. These limits apply only to incoming WebSocket traffic. HTTP request
+bodies and outgoing messages are unaffected.
 
 ### Browser authentication and credential policy
 

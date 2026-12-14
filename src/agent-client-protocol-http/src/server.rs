@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{num::NonZeroUsize, sync::Arc};
 
 use agent_client_protocol::{Client, ConnectTo};
 use axum::{
@@ -20,11 +20,14 @@ use crate::connection::ConnectionRegistry;
 /// so new options can be added without breaking callers.
 ///
 /// ```
+/// use std::num::NonZeroUsize;
 /// use agent_client_protocol_http::{CorsOptions, ServerOptions};
 ///
 /// let options = ServerOptions::default()
 ///     .with_path("/agent")
 ///     .with_cors(CorsOptions::allow_origins(["https://example.com"])?)
+///     .with_max_ws_message_size(NonZeroUsize::new(4 * 1024 * 1024).unwrap())
+///     .with_max_ws_frame_size(NonZeroUsize::new(1024 * 1024).unwrap())
 ///     .with_health_endpoint(false);
 /// assert_eq!(options.path, "/agent");
 /// assert!(!options.health_endpoint);
@@ -51,6 +54,12 @@ pub struct ServerOptions {
     pub cors: CorsOptions,
     /// Whether to expose `GET /health`. Defaults to `true`.
     pub health_endpoint: bool,
+    /// Maximum incoming WebSocket message size in bytes across all fragments.
+    /// `None` keeps axum's default (currently 64 MiB).
+    pub max_ws_message_size: Option<NonZeroUsize>,
+    /// Maximum payload size of a single incoming WebSocket frame in bytes.
+    /// `None` keeps axum's default (currently 16 MiB).
+    pub max_ws_frame_size: Option<NonZeroUsize>,
 }
 
 impl ServerOptions {
@@ -78,6 +87,27 @@ impl ServerOptions {
         self.health_endpoint = enabled;
         self
     }
+
+    /// Set the maximum incoming WebSocket message size in bytes, including
+    /// all fragments. A larger message disconnects the client before ACP
+    /// parses it.
+    ///
+    /// To also limit how much data can be buffered for one frame, set
+    /// [`Self::with_max_ws_frame_size`] at or below this limit.
+    #[must_use]
+    pub fn with_max_ws_message_size(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_ws_message_size = Some(bytes);
+        self
+    }
+
+    /// Set the maximum incoming WebSocket frame payload size in bytes.
+    /// A larger frame disconnects the client. A message can span multiple
+    /// frames up to the [message limit](Self::max_ws_message_size).
+    #[must_use]
+    pub fn with_max_ws_frame_size(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_ws_frame_size = Some(bytes);
+        self
+    }
 }
 
 impl Default for ServerOptions {
@@ -86,6 +116,8 @@ impl Default for ServerOptions {
             path: "/acp".to_string(),
             cors: CorsOptions::default(),
             health_endpoint: true,
+            max_ws_message_size: None,
+            max_ws_frame_size: None,
         }
     }
 }
@@ -215,6 +247,8 @@ impl CorsOptions {
 struct ServerState {
     registry: Arc<ConnectionRegistry>,
     cors: CorsOptions,
+    max_ws_message_size: Option<NonZeroUsize>,
+    max_ws_frame_size: Option<NonZeroUsize>,
 }
 
 /// Serves ACP agents over HTTP/SSE and WebSocket as an [`axum::Router`].
@@ -279,8 +313,8 @@ struct ServerState {
 /// # }
 /// ```
 ///
-/// Use [`Self::with_options`] to change the endpoint path, the browser origin
-/// policy, or the `/health` route.
+/// Use [`Self::with_options`] to change the endpoint path, browser origin
+/// policy, `/health` route, or incoming WebSocket size limits.
 pub struct AcpHttpServer {
     registry: Arc<ConnectionRegistry>,
     options: ServerOptions,
@@ -334,6 +368,8 @@ impl AcpHttpServer {
         let state = ServerState {
             registry: registry.clone(),
             cors: cors.clone(),
+            max_ws_message_size: self.options.max_ws_message_size,
+            max_ws_frame_size: self.options.max_ws_frame_size,
         };
 
         let mut router = Router::new()
@@ -389,12 +425,18 @@ async fn handle_get(
     request: axum::http::Request<axum::body::Body>,
 ) -> Response {
     match ws_upgrade {
-        Ok(ws) => {
+        Ok(mut ws) => {
             if !state
                 .cors
                 .allows_origin(request.headers().get(header::ORIGIN))
             {
                 return (StatusCode::FORBIDDEN, "WebSocket origin not allowed").into_response();
+            }
+            if let Some(max) = state.max_ws_message_size {
+                ws = ws.max_message_size(max.get());
+            }
+            if let Some(max) = state.max_ws_frame_size {
+                ws = ws.max_frame_size(max.get());
             }
             crate::websocket_server::handle_ws_upgrade(state.registry, ws)
         }
@@ -404,6 +446,27 @@ async fn handle_get(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use agent_client_protocol::{Channel, RawJsonRpcMessage, TransportFrame};
+    use async_tungstenite::{
+        WebSocketStream,
+        tokio::{ConnectStream, connect_async},
+        tungstenite::{
+            Message,
+            protocol::frame::{
+                Frame,
+                coding::{Data, OpCode},
+            },
+        },
+    };
+    use axum::body::Body;
+    use futures::StreamExt as _;
+    use tokio::{
+        net::TcpListener,
+        sync::mpsc,
+        time::{Duration, timeout},
+    };
+    use tower::{Layer as _, ServiceExt as _, service_fn};
 
     #[test]
     fn invalid_origin_reports_the_origin_and_header_error() {
@@ -413,9 +476,6 @@ mod tests {
         assert_eq!(error.to_string(), "invalid CORS origin \"bad\\norigin\"");
         assert!(std::error::Error::source(&error).is_some());
     }
-    use super::*;
-    use axum::body::Body;
-    use tower::{Layer as _, ServiceExt as _, service_fn};
 
     fn build_router(options: ServerOptions) {
         drop(
@@ -450,6 +510,100 @@ mod tests {
                 .with_path("/health")
                 .with_health_endpoint(false),
         );
+    }
+
+    // Pad valid JSON with whitespace so the frame payloads have exact byte lengths.
+    async fn send_notification(client: &mut WebSocketStream<ConnectStream>, sizes: &[usize]) {
+        const JSON: &str = r#"{"jsonrpc":"2.0","method":"_test/ping","params":{}}"#;
+        let len = sizes.iter().sum::<usize>();
+        let text = format!("{JSON:<len$}");
+        let mut remaining = text.as_bytes();
+        let mut opcode = Data::Text;
+        for &size in sizes {
+            let (payload, rest) = remaining.split_at(size);
+            let frame = Frame::message(payload.to_vec(), OpCode::Data(opcode), rest.is_empty());
+            client.send(Message::Frame(frame)).await.unwrap();
+            remaining = rest;
+            opcode = Data::Continue;
+        }
+    }
+
+    async fn check_ws_limits(
+        options: ServerOptions,
+        accepted: &[usize],
+        rejected: Option<&[usize]>,
+    ) {
+        let (agents_tx, mut agents_rx) = mpsc::unbounded_channel();
+        let server = AcpHttpServer::new(move || {
+            let (agent, transport) = Channel::duplex();
+            agents_tx.send(agent).unwrap();
+            transport
+        })
+        .with_options(options);
+        let registry = server.registry.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = server.into_router();
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        timeout(Duration::from_secs(5), async {
+            let (mut client, _) = connect_async(format!("ws://{addr}/acp")).await.unwrap();
+            let mut agent = agents_rx.recv().await.unwrap();
+            send_notification(&mut client, accepted).await;
+            assert!(matches!(
+                agent.rx.next().await,
+                Some(TransportFrame::Single(RawJsonRpcMessage::Notification(n)))
+                    if n.method.as_ref() == "_test/ping"
+            ));
+            assert_eq!(registry.len().await, 1);
+
+            if let Some(sizes) = rejected {
+                send_notification(&mut client, sizes).await;
+                // A receive error can drop the socket without a close handshake.
+                assert!(matches!(
+                    client.next().await,
+                    None | Some(Err(_) | Ok(Message::Close(_)))
+                ));
+            } else {
+                client.close(None).await.unwrap();
+            }
+            assert!(
+                agent.rx.next().await.is_none(),
+                "unexpected message reached the agent"
+            );
+            assert_eq!(registry.len().await, 0);
+        })
+        .await
+        .expect("WebSocket delivery and cleanup timed out");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn default_ws_limits_accept_larger_messages() {
+        check_ws_limits(ServerOptions::default(), &[257], None).await;
+    }
+
+    #[tokio::test]
+    async fn ws_message_limit_accepts_exact_size_and_rejects_one_more_byte() {
+        let options =
+            ServerOptions::default().with_max_ws_message_size(NonZeroUsize::new(256).unwrap());
+        check_ws_limits(options, &[256], Some(&[257])).await;
+    }
+
+    #[tokio::test]
+    async fn ws_frame_limit_allows_larger_fragmented_messages() {
+        let options =
+            ServerOptions::default().with_max_ws_frame_size(NonZeroUsize::new(128).unwrap());
+        check_ws_limits(options, &[128, 128], Some(&[129])).await;
+    }
+
+    #[tokio::test]
+    async fn ws_limits_check_each_frame_and_the_total_message_size() {
+        let options = ServerOptions::default()
+            .with_max_ws_message_size(NonZeroUsize::new(256).unwrap())
+            .with_max_ws_frame_size(NonZeroUsize::new(128).unwrap());
+        check_ws_limits(options.clone(), &[128], Some(&[129])).await;
+        check_ws_limits(options, &[128, 128], Some(&[128, 128, 1])).await;
     }
 
     #[test]
