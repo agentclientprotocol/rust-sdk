@@ -864,6 +864,13 @@ fn sdk_supported_v2_method_surface_is_jsonrpc_mapped() -> Result<(), Error> {
         v2::NewSessionResponse::new("new-session")
     );
     assert_client_request!(
+        SessionOptionsRequest,
+        SessionOptionsResponse,
+        "session/options",
+        v2::SessionOptionsRequest::new(cwd()?),
+        v2::SessionOptionsResponse::new()
+    );
+    assert_client_request!(
         ListSessionsRequest,
         ListSessionsResponse,
         "session/list",

@@ -70,7 +70,7 @@ async fn test_scoped_mcp_server_through_session() -> Result<(), agent_client_pro
 
                 let collected_values = Mutex::new(Vec::new());
                 let result = cx
-                    .build_session(".")
+                    .build_session_cwd()?
                     .with_mcp_server(make_mcp_server::<Agent>(&collected_values))?
                     .block_task()
                     .run_until(async |SessionSetup { session: mut active_session, .. }| {

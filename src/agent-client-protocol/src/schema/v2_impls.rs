@@ -144,7 +144,6 @@ impl_v2_jsonrpc_request!(
     v2::SessionStatusResponse,
     "session/status"
 );
-#[cfg(feature = "unstable_session_options")]
 impl_v2_jsonrpc_request!(
     v2::SessionOptionsRequest,
     v2::SessionOptionsResponse,

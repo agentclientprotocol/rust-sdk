@@ -21,16 +21,17 @@ use agent_client_protocol::{
     v1::schema::{
         AuthenticateRequest, CancelNotification, ClientCapabilities, CloseSessionRequest,
         ContentBlock, CreateTerminalRequest, CreateTerminalResponse, DeleteSessionRequest,
-        EmbeddedResourceResource, FileSystemCapabilities, InitializeRequest, KillTerminalRequest,
-        KillTerminalResponse, ListSessionsRequest, LoadSessionRequest, LogoutRequest, McpServer,
-        McpServerStdio, NewSessionRequest, PermissionOptionId, PromptRequest, ReadTextFileRequest,
-        ReadTextFileResponse, ReleaseTerminalRequest, ReleaseTerminalResponse,
-        RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-        ResumeSessionRequest, SelectedPermissionOutcome, SessionId, SessionNotification,
-        SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest, StopReason,
-        TerminalExitStatus, TerminalOutputRequest, TerminalOutputResponse, ToolCallContent,
-        ToolCallStatus, WaitForTerminalExitRequest, WaitForTerminalExitResponse,
-        WriteTextFileRequest, WriteTextFileResponse,
+        EmbeddedResourceResource, FileSystemCapabilities, InitialSessionConfigOption,
+        InitializeRequest, KillTerminalRequest, KillTerminalResponse, ListSessionsRequest,
+        LoadSessionRequest, LogoutRequest, McpServer, McpServerStdio, NewSessionRequest,
+        PermissionOptionId, PromptRequest, ReadTextFileRequest, ReadTextFileResponse,
+        ReleaseTerminalRequest, ReleaseTerminalResponse, RequestPermissionOutcome,
+        RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
+        SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption, SessionId,
+        SessionNotification, SessionOptionsRequest, SessionUpdate, SetSessionConfigOptionRequest,
+        SetSessionModeRequest, StopReason, TerminalExitStatus, TerminalOutputRequest,
+        TerminalOutputResponse, ToolCallContent, ToolCallStatus, WaitForTerminalExitRequest,
+        WaitForTerminalExitResponse, WriteTextFileRequest, WriteTextFileResponse,
     },
 };
 use agent_client_protocol_test::testy::{TestyCommand, TestyScenario, v1::Testy};
@@ -210,6 +211,119 @@ async fn testy_handles_stable_agent_requests() -> Result<(), agent_client_protoc
     );
 
     Ok(())
+}
+
+#[tokio::test]
+async fn testy_previews_and_applies_initial_options() -> Result<(), agent_client_protocol::Error> {
+    fn verbosity(options: &[SessionConfigOption]) -> &str {
+        let SessionConfigKind::Select(select) = &options[0].kind else {
+            panic!("expected the verbosity selector");
+        };
+        select.current_value.0.as_ref()
+    }
+
+    Client
+        .v1()
+        .connect_with(Testy::new(), async |cx| {
+            let init = cx
+                .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                .block_task()
+                .await?;
+            assert!(
+                init.agent_capabilities
+                    .session_capabilities
+                    .options
+                    .is_some()
+            );
+
+            let cwd = std::env::temp_dir();
+            let preview = SessionOptionsRequest::new(cwd.clone());
+            let relative = preview
+                .clone()
+                .additional_directories(vec![PathBuf::from("relative")]);
+            let error = cx.send_request(relative).block_task().await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidParams);
+            let defaults = cx.send_request(preview.clone()).block_task().await?;
+            assert_eq!(
+                verbosity(defaults.config_options.as_deref().unwrap()),
+                "normal"
+            );
+            let listed = cx
+                .send_request(ListSessionsRequest::new())
+                .block_task()
+                .await?;
+            assert_eq!(listed.sessions, []);
+
+            let brief = InitialSessionConfigOption::new("verbosity", "brief");
+            let verbose = InitialSessionConfigOption::new("verbosity", "verbose");
+            let session = cx
+                .send_request(NewSessionRequest::new(cwd.clone()).config_options(vec![
+                    InitialSessionConfigOption::new("unknown", "ignored"),
+                    brief.clone(),
+                ]))
+                .block_task()
+                .await?;
+            assert_eq!(session.session_id.to_string(), "testy-session-1");
+            assert_eq!(session.modes, defaults.modes);
+            assert_eq!(
+                verbosity(session.config_options.as_deref().unwrap()),
+                "brief"
+            );
+
+            let id = session.session_id;
+            cx.send_request(CloseSessionRequest::new(id.clone()))
+                .block_task()
+                .await?;
+            let load = LoadSessionRequest::new(id.clone(), cwd.clone());
+            let duplicate = cx
+                .send_request(load.clone().config_options(vec![verbose.clone(), brief]))
+                .block_task()
+                .await
+                .unwrap_err();
+            assert_eq!(duplicate.code, ErrorCode::InvalidParams);
+            let wrong_workspace =
+                SessionOptionsRequest::new(cwd.join("other")).session_id(id.clone());
+            let error = cx
+                .send_request(wrong_workspace)
+                .block_task()
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidParams);
+            let preview = preview.session_id(id.clone());
+            let saved = cx.send_request(preview.clone()).block_task().await?;
+            assert_eq!(saved.config_options, session.config_options);
+            let inactive = cx
+                .send_request(SetSessionModeRequest::new(id.clone(), "plan"))
+                .block_task()
+                .await
+                .unwrap_err();
+            assert_eq!(inactive.code, ErrorCode::ResourceNotFound);
+
+            let loaded = cx
+                .send_request(load.config_options(vec![verbose]))
+                .block_task()
+                .await?;
+            assert_eq!(
+                verbosity(loaded.config_options.as_deref().unwrap()),
+                "verbose"
+            );
+            let resumed = cx
+                .send_request(
+                    ResumeSessionRequest::new(id.clone(), cwd).config_options(vec![
+                        InitialSessionConfigOption::new("verbosity", "unavailable"),
+                    ]),
+                )
+                .block_task()
+                .await?;
+            assert_eq!(resumed.config_options, loaded.config_options);
+            cx.send_request(DeleteSessionRequest::new(id))
+                .block_task()
+                .await?;
+            let missing = cx.send_request(preview).block_task().await.unwrap_err();
+            assert_eq!(missing.code, ErrorCode::ResourceNotFound);
+            Ok(())
+        })
+        .await
 }
 
 #[tokio::test]

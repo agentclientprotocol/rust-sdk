@@ -314,78 +314,93 @@ async fn v2_fork_builder_uses_the_forked_response_id_and_preserves_the_response(
 #[cfg(feature = "unstable_session_rewind")]
 #[tokio::test(flavor = "current_thread")]
 async fn v2_session_rewind_is_reported_before_the_response() {
+    use v2::SessionUpdate;
+
+    let message = v2::UserMessage::new("msg_1");
+    let cursor = v2::CursorUpdate::new("cur_1")
+        .anchor(v2::CursorAnchor::UserMessage(v2::CursorMessageAnchor::new(
+            message.message_id.clone(),
+            v2::CursorAnchorPosition::Before,
+        )))
+        .capabilities(v2::CursorCapabilities::new().rewind(v2::CursorRewindCapabilities::new()));
+    let cursor_id = cursor.cursor_id.clone();
+    let resume_updates = [
+        SessionUpdate::UserMessage(message),
+        SessionUpdate::CursorUpdate(cursor),
+        SessionUpdate::ReplayComplete(v2::ReplayComplete::new()),
+        SessionUpdate::StateUpdate(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
+    ];
+    let expected_updates = resume_updates.clone();
+
     let agent = Agent
         .v2()
         .on_receive_request(
-            async |request: v2::InitializeRequest,
-                   responder: Responder<v2::InitializeResponse, agent_client_protocol::V2>,
-                   _connection: agent_client_protocol::v2::ConnectionTo<Client>| {
+            async |request: v2::InitializeRequest, responder, _| {
+                assert!(request.capabilities.session.unwrap().rewind.is_some());
                 responder.respond(initialize_response(request.protocol_version))
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async |_request: v2::NewSessionRequest,
-                   responder: Responder<v2::NewSessionResponse, agent_client_protocol::V2>,
-                   _connection: agent_client_protocol::v2::ConnectionTo<Client>| {
-                responder.respond(v2::NewSessionResponse::new("rewind-session"))
+            async move |request: v2::ResumeSessionRequest, responder, connection| {
+                for update in &resume_updates {
+                    connection.send_notification(v2::UpdateSessionNotification::new(
+                        request.session_id.clone(),
+                        update.clone(),
+                    ))?;
+                }
+                responder.respond(v2::ResumeSessionResponse::new())
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async |request: v2::RewindSessionRequest,
-                   responder: Responder<v2::RewindSessionResponse, agent_client_protocol::V2>,
-                   connection: agent_client_protocol::v2::ConnectionTo<Client>| {
+            async |request: v2::RewindSessionRequest, responder, connection| {
                 assert_eq!(request.session_id, v2::SessionId::new("rewind-session"));
                 connection.send_notification(v2::UpdateSessionNotification::new(
                     request.session_id,
-                    v2::SessionUpdate::SessionRewound(v2::SessionRewound::new(request.cursor_id)),
+                    SessionUpdate::SessionRewound(v2::SessionRewound::new(request.cursor_id)),
                 ))?;
                 responder.respond(v2::RewindSessionResponse::new())
             },
             agent_client_protocol::on_receive_request!(),
         );
 
-    let rewound_cursors = Arc::new(Mutex::new(Vec::new()));
-    let handler_rewound_cursors = rewound_cursors.clone();
+    let (updates_tx, updates_rx) = std::sync::mpsc::channel();
     let client = Client
         .v2()
         .on_receive_notification(
-            async move |notification: v2::UpdateSessionNotification,
-                        _connection: agent_client_protocol::v2::ConnectionTo<Agent>| {
-                let v2::SessionUpdate::SessionRewound(rewound) = notification.update else {
-                    panic!("unexpected update: {:?}", notification.update);
-                };
-                handler_rewound_cursors
-                    .lock()
-                    .unwrap()
-                    .push(rewound.cursor_id);
-                Ok(())
+            async move |notification: v2::UpdateSessionNotification, _| {
+                updates_tx
+                    .send(notification.update)
+                    .map_err(Error::into_internal_error)
             },
             agent_client_protocol::on_receive_notification!(),
         )
         .connect_with(agent, async move |connection| {
-            connection
-                .send_request(v2::InitializeRequest::new(
-                    ProtocolVersion::V2,
-                    implementation(),
-                ))
-                .block_task()
-                .await?;
+            let session =
+                v2::ClientSessionCapabilities::new().rewind(v2::SessionRewindCapabilities::new());
+            let init = v2::InitializeRequest::new(ProtocolVersion::V2, implementation())
+                .capabilities(v2::ClientCapabilities::new().session(session));
+            connection.send_request(init).block_task().await?;
+
+            let request = v2::ResumeSessionRequest::new("rewind-session", cwd()?)
+                .replay_from(v2::ReplayFrom::from(v2::ReplayFromStart::new()));
             let opened = connection
-                .build_session(cwd()?)
+                .resume_session_from(request)
                 .start_session()
                 .block_task()
                 .await?;
 
-            assert_eq!(
-                opened.session.rewind("cur_1").block_task().await?,
-                v2::RewindSessionResponse::new()
-            );
+            assert_eq!(updates_rx.try_iter().collect::<Vec<_>>(), expected_updates);
+            opened
+                .session
+                .rewind(cursor_id.clone())
+                .block_task()
+                .await?;
             // The update is handled before the response resolves.
             assert_eq!(
-                *rewound_cursors.lock().unwrap(),
-                vec![v2::CursorId::new("cur_1")]
+                updates_rx.try_recv().unwrap(),
+                SessionUpdate::SessionRewound(v2::SessionRewound::new(cursor_id)),
             );
             Ok(())
         });
@@ -1116,68 +1131,77 @@ async fn v2_resume_replay_is_handled_before_the_response() {
     let agent_response = expected_response.clone();
     let agent_session_id = session_id.clone();
 
+    let resume_updates = [
+        v2::SessionUpdate::UserMessage(v2::UserMessage::new("replayed-user")),
+        v2::SessionUpdate::AgentMessage(v2::AgentMessage::new("replayed-agent")),
+        v2::SessionUpdate::ReplayComplete(v2::ReplayComplete::new()),
+        v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(v2::IdleStateUpdate::new())),
+    ];
+    let expected_updates = resume_updates.clone();
+
     let agent = Agent
         .v2()
         .on_receive_request(
-            async |request: v2::InitializeRequest,
-                   responder: Responder<v2::InitializeResponse, agent_client_protocol::V2>,
-                   _connection: agent_client_protocol::v2::ConnectionTo<Client>| {
-                responder.respond(initialize_response(request.protocol_version))
+            async |request: v2::InitializeRequest, responder, _| {
+                responder.respond(
+                    initialize_response(request.protocol_version).capabilities(
+                        v2::AgentCapabilities::new().session(
+                            v2::SessionCapabilities::new()
+                                .options(v2::SessionOptionsCapabilities::new()),
+                        ),
+                    ),
+                )
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: v2::ResumeSessionRequest,
-                        responder: Responder<
-                v2::ResumeSessionResponse,
-                agent_client_protocol::V2,
-            >,
-                        connection: agent_client_protocol::v2::ConnectionTo<Client>| {
+            async |request: v2::SessionOptionsRequest, responder, _connection| {
+                assert_eq!(
+                    request.session_id,
+                    Some(v2::SessionId::new("resumed-session"))
+                );
+                responder.respond(v2::SessionOptionsResponse::new().config_options(vec![
+                    v2::SessionConfigOption::boolean("thinking", "Thinking", true),
+                ]))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: v2::ResumeSessionRequest, responder, connection| {
                 assert_eq!(request.session_id, agent_session_id);
+                assert_eq!(
+                    request.config_options,
+                    [v2::InitialSessionConfigOption::new("thinking", false)]
+                );
                 assert!(matches!(
                     request.replay_from,
                     Some(v2::ReplayFrom::Start(_))
                 ));
 
-                connection.send_notification(v2::UpdateSessionNotification::new(
-                    request.session_id.clone(),
-                    v2::SessionUpdate::UserMessage(v2::UserMessage::new(v2::MessageId::new(
-                        "replayed-user",
-                    ))),
-                ))?;
-                connection.send_notification(v2::UpdateSessionNotification::new(
-                    request.session_id,
-                    v2::SessionUpdate::AgentMessage(v2::AgentMessage::new(v2::MessageId::new(
-                        "replayed-agent",
-                    ))),
-                ))?;
+                for update in &resume_updates {
+                    connection.send_notification(v2::UpdateSessionNotification::new(
+                        request.session_id.clone(),
+                        update.clone(),
+                    ))?;
+                }
                 responder.respond(agent_response.clone())
             },
             agent_client_protocol::on_receive_request!(),
         );
 
-    let applied_replay = Arc::new(Mutex::new(Vec::new()));
-    let applied_replay_handler = applied_replay.clone();
+    let (updates_tx, updates_rx) = std::sync::mpsc::channel();
     let client = Client
         .v2()
         .on_receive_notification(
-            async move |update: v2::UpdateSessionNotification,
-                        _connection: agent_client_protocol::v2::ConnectionTo<Agent>| {
-                let message_id = match update.update {
-                    v2::SessionUpdate::UserMessage(message) => message.message_id,
-                    v2::SessionUpdate::AgentMessage(message) => message.message_id,
-                    other => panic!("unexpected replay update: {other:?}"),
-                };
-                applied_replay_handler
-                    .lock()
-                    .expect("replay projection lock should not be poisoned")
-                    .push(message_id);
-                Ok(())
+            async move |notification: v2::UpdateSessionNotification, _| {
+                updates_tx
+                    .send(notification.update)
+                    .map_err(Error::into_internal_error)
             },
             agent_client_protocol::on_receive_notification!(),
         )
         .connect_with(agent, async move |connection| {
-            connection
+            let init = connection
                 .send_request(v2::InitializeRequest::new(
                     ProtocolVersion::V2,
                     implementation(),
@@ -1185,7 +1209,19 @@ async fn v2_resume_replay_is_handled_before_the_response() {
                 .block_task()
                 .await?;
 
+            assert!(init.capabilities.session.unwrap().options.is_some());
+            let preview = connection
+                .send_request(v2::SessionOptionsRequest::new(cwd()?).session_id(session_id.clone()))
+                .block_task()
+                .await?;
+            assert_eq!(
+                preview.config_options,
+                [v2::SessionConfigOption::boolean(
+                    "thinking", "Thinking", true
+                )]
+            );
             let request = v2::ResumeSessionRequest::new(session_id.clone(), cwd()?)
+                .config_options(vec![v2::InitialSessionConfigOption::new("thinking", false)])
                 .replay_from(v2::ReplayFrom::from(v2::ReplayFromStart::new()));
             let opened = connection
                 .resume_session_from(request)
@@ -1196,13 +1232,8 @@ async fn v2_resume_replay_is_handled_before_the_response() {
             assert_eq!(opened.session.session_id(), &session_id);
             assert_eq!(&opened.response, &expected_response);
             assert_eq!(
-                *applied_replay
-                    .lock()
-                    .expect("replay projection lock should not be poisoned"),
-                vec![
-                    v2::MessageId::new("replayed-user"),
-                    v2::MessageId::new("replayed-agent"),
-                ],
+                updates_rx.try_iter().collect::<Vec<_>>(),
+                expected_updates,
                 "typed replay handlers must finish before the resume response is observed"
             );
             Ok(())

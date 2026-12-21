@@ -155,21 +155,16 @@ impl<Counterpart: Role> ConnectionTo<Counterpart>
 where
     Counterpart: HasPeer<Agent>,
 {
-    /// Stable protocol v1 session builder for a new session request.
+    /// Builds a `session/new` request for an absolute working directory.
     ///
-    /// With `unstable_protocol_v2`, a `Client.v2()` callback receives a
-    /// `v2::ConnectionTo` with its own v2 `build_session` helper.
-    ///
-    /// `cwd` must be an absolute path: ACP requires one, and the SDK sends it
-    /// without checking.
+    /// The SDK sends `cwd` as supplied. Use [`Self::build_session_cwd`] for
+    /// the current directory or [`Self::build_session_from`] to set initial
+    /// configuration options.
     pub fn build_session(&self, cwd: impl AsRef<Path>) -> SessionBuilder<Counterpart, NullRun> {
         SessionBuilder::new(self, NewSessionRequest::new(cwd.as_ref()))
     }
 
-    /// Stable protocol v1 session builder using the current working directory.
-    ///
-    /// This is a convenience wrapper around [`build_session`](Self::build_session)
-    /// that uses [`std::env::current_dir`] to get the working directory.
+    /// Calls [`Self::build_session`] with the current working directory.
     ///
     /// # Errors
     ///
@@ -181,10 +176,41 @@ where
         Ok(self.build_session(cwd))
     }
 
-    /// Stable protocol v1 session builder starting from an existing request.
+    /// Builds a session from a complete [`NewSessionRequest`].
     ///
-    /// Use this when you've intercepted a `session.new` request and want to
-    /// modify it (e.g., inject MCP servers) before forwarding.
+    /// If the Agent advertises `agentCapabilities.sessionCapabilities.options`,
+    /// you can preview the options with
+    /// [`SessionOptionsRequest`](crate::v1::schema::SessionOptionsRequest).
+    /// Pass the user's choices to [`NewSessionRequest::config_options()`] in
+    /// the order the Agent listed them. Check [`SessionSetup::response`] for
+    /// the values the Agent applied. A choice can become unavailable between
+    /// the preview and the request.
+    ///
+    /// A proxy can also use this method to forward an intercepted `session/new`
+    /// request after adding MCP servers.
+    ///
+    /// # Example
+    ///
+    /// Start with the model the user selected in a preview. Here `cx` is the
+    /// connection, `init` is the initialization response and `cwd` is the
+    /// absolute path used for the preview.
+    ///
+    /// ```no_run
+    /// use agent_client_protocol::v1::schema::{InitialSessionConfigOption, NewSessionRequest};
+    /// # async fn start(cx: agent_client_protocol::v1::ConnectionTo<agent_client_protocol::Agent>,
+    /// #     init: agent_client_protocol::v1::schema::InitializeResponse,
+    /// #     cwd: &std::path::Path) -> agent_client_protocol::Result<()> {
+    /// let mut request = NewSessionRequest::new(cwd);
+    /// if init.agent_capabilities.session_capabilities.options.is_some() {
+    ///     let model = InitialSessionConfigOption::new("model", "small");
+    ///     request = request.config_options(vec![model]);
+    /// }
+    /// let builder = cx.build_session_from(request);
+    /// let setup = builder.block_task().start_session().await?;
+    /// let applied = setup.response.config_options;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build_session_from(
         &self,
         request: NewSessionRequest,
@@ -192,17 +218,14 @@ where
         SessionBuilder::new(self, request)
     }
 
-    /// Stable protocol v1 session builder that loads an existing session.
+    /// Builds a request to load a saved session and replay its conversation history.
     ///
-    /// The returned builder installs session routing before publishing
-    /// `session/load`, so replay notifications sent before the response are
-    /// available through the restored [`ActiveSession`].
+    /// The builder starts collecting updates before it sends `session/load`.
+    /// Read them from the restored [`ActiveSession`], including any history
+    /// the Agent sent before the response.
     ///
-    /// Call this only when the initialization response advertises
-    /// `agentCapabilities.loadSession`.
-    ///
-    /// `cwd` must be an absolute path: ACP requires one, and the SDK sends it
-    /// without checking.
+    /// The Agent must advertise `agentCapabilities.loadSession`. Pass an
+    /// absolute `cwd`. To set initial options, use [`Self::load_session_from`].
     pub fn load_session(
         &self,
         session_id: impl Into<SessionId>,
@@ -211,11 +234,11 @@ where
         self.load_session_from(LoadSessionRequest::new(session_id, cwd.as_ref()))
     }
 
-    /// Stable protocol v1 session builder from an existing `session/load`
-    /// request.
+    /// Configures [`Self::load_session`] with a complete [`LoadSessionRequest`].
     ///
-    /// Use this to send a typed request assembled or intercepted elsewhere
-    /// without rebuilding it.
+    /// If the Agent advertises `sessionCapabilities.options`, use
+    /// [`LoadSessionRequest::config_options()`] to override saved settings.
+    /// Check [`SessionSetup::response`] for the values the Agent applied.
     pub fn load_session_from(
         &self,
         request: LoadSessionRequest,
@@ -223,15 +246,11 @@ where
         RestoreSessionBuilder::new(self, request)
     }
 
-    /// Stable protocol v1 session builder that resumes an existing session.
+    /// Builds a request to resume a saved session without replaying its history.
     ///
-    /// This is the `session/resume` counterpart of
-    /// [`load_session`](Self::load_session), but continues without replaying
-    /// conversation history. Call this only when the initialization response
-    /// advertises `agentCapabilities.sessionCapabilities.resume`.
-    ///
-    /// `cwd` must be an absolute path: ACP requires one, and the SDK sends it
-    /// without checking.
+    /// The Agent must advertise `agentCapabilities.sessionCapabilities.resume`.
+    /// Pass an absolute `cwd`. To set initial options, use
+    /// [`Self::resume_session_from`]. For history replay, use [`Self::load_session`].
     pub fn resume_session(
         &self,
         session_id: impl Into<SessionId>,
@@ -240,11 +259,11 @@ where
         self.resume_session_from(ResumeSessionRequest::new(session_id, cwd.as_ref()))
     }
 
-    /// Stable protocol v1 session builder from an existing `session/resume`
-    /// request.
+    /// Configures [`Self::resume_session`] with a complete [`ResumeSessionRequest`].
     ///
-    /// Use this to send a typed request assembled or intercepted elsewhere
-    /// without rebuilding it.
+    /// If the Agent advertises `sessionCapabilities.options`, use
+    /// [`ResumeSessionRequest::config_options()`] to override saved settings.
+    /// Check [`SessionSetup::response`] for the values the Agent applied.
     pub fn resume_session_from(
         &self,
         request: ResumeSessionRequest,
@@ -589,24 +608,18 @@ where
     }
 }
 
-/// A stable protocol v1 session and the response of the request that set it
-/// up.
+/// An active v1 session and the full response that opened it.
 ///
-/// Every setup method returns one: [`SessionBuilder::start_session`]
-/// (`session/new`), and `start_session` on [`LoadSessionBuilder`]
-/// (`session/load`) and [`ResumeSessionBuilder`] (`session/resume`). The `on_session_start` and
-/// [`run_until`](SessionBuilder::run_until) callbacks receive one too. The
-/// response is the complete, operation-specific setup response; it is kept
-/// next to the session rather than inside [`ActiveSession`], so the setup
-/// response lives in the same place for every setup method. For load and
-/// resume, the session ID comes from the request, because stable v1 restore
-/// responses do not repeat it.
+/// Call `start_session` on a [`SessionBuilder`], [`LoadSessionBuilder`] or
+/// [`ResumeSessionBuilder`] to get both values.
+/// The `on_session_start` and [`run_until`](SessionBuilder::run_until)
+/// callbacks receive it too.
 ///
-/// New fields may be added, so destructure with `..`:
+/// Read the ID from [`ActiveSession::session_id`]. Load and resume responses
+/// omit the ID because the Client supplied it in the request.
 ///
-/// ```ignore
-/// let SessionSetup { mut session, response, .. } = builder.start_session().await?;
-/// ```
+/// Use `let SessionSetup { mut session, response, .. } = setup;` to keep
+/// reading updates while you inspect the response.
 #[non_exhaustive]
 pub struct SessionSetup<'runner, Link, Response>
 where
@@ -614,7 +627,8 @@ where
 {
     /// The session, with its update stream.
     pub session: ActiveSession<'runner, Link>,
-    /// The complete response of the request that set the session up.
+    /// The full setup response. Its `config_options` reflect the settings
+    /// the Agent applied, including any changes since the preview.
     pub response: Response,
 }
 
@@ -1158,9 +1172,13 @@ where
     reason = "the size difference depends on target and unified schema features"
 )]
 pub enum SessionMessage {
-    /// A request or notification the agent sent for this session, such as a
+    /// A request or notification the Agent sent for this session, such as a
     /// `session/update` notification or a `session/request_permission`
     /// request.
+    ///
+    /// With `unstable_token_usage`, read token counts from these updates.
+    /// Advertise `clientCapabilities.session.tokenUsage` for per-call counts.
+    /// The session total in `usage_update.cumulativeUsage` needs no opt-in.
     ///
     /// Request handles are typed for protocol v1. To match on the message
     /// type with [`MatchDispatch`], convert it with
@@ -1171,7 +1189,7 @@ pub enum SessionMessage {
     /// [`ActiveSession::send_prompt`] or
     /// [`ActiveSession::send_prompt_blocks`], which ends that prompt turn.
     ///
-    /// An error response from the agent arrives here as `Err`. It does not
+    /// An error response from the Agent arrives here as `Err`. It does not
     /// close the connection or affect other sessions.
     PromptResponse(Result<PromptResponse, crate::Error>),
 }

@@ -120,8 +120,13 @@ the v2 `build_session*` and `resume_session*` helpers, plus feature-gated
 names describe the same lifecycle operations while the connection type selects
 their schema and return types at compile time. Resume and fork return
 `v2::ResumeSessionBuilder` and `v2::ForkSessionBuilder`. Call `start_session` to
-publish the request and obtain a `v2::SessionSetup` containing the command
-handle and complete operation-specific response.
+send the request. The resulting `v2::SessionSetup` holds the session handle
+and the full response.
+
+Use [session options](#previewing-and-setting-options) to preview settings
+or set initial values. Read the applied settings from
+`setup.response.config_options`. The [token counts](#token-counts) and
+[rewind](#session-rewind) features also use your session update handler.
 
 Low-level custom `with_handler` and `with_runner` implementations continue to
 receive the protocol-neutral `ConnectionTo<_>`, and generic `send_request`
@@ -218,25 +223,19 @@ V2 deliberately separates prompt submission from session observation:
   new foreground work in the session. Updates for listed background work can
   still arrive after it. Cancelling an idle session need not emit another
   idle update, and work that had already ended keeps its stop reason.
-  `cancelled` is reserved for work the client cancelled with `session/cancel`
-  or by closing the session, and for a child session whose parent cancelled
-  its work. Work the agent stops on its own uses another reason, such as
-  `error`. A prompt sent while cancellation is in progress is not rejected for
-  that reason: the agent inserts it, or holds it until the cancelled work has
-  reported `idle`. The client should immediately mark unfinished tool calls for the active work as
-  cancelled. The agent owns pending permission requests: it stops waiting
-  for those of the cancelled work, treats them as not approved, and must
-  cancel each with `$/cancel_request`. The agent decides which requests
-  belong to that work, so the client does not answer every pending
-  permission request when it sends `session/cancel`. The client should
-  dismiss a cancelled permission request and answer it with the `cancelled`
-  outcome, and may answer one it knows belongs to the cancelled work that way
-  without waiting. Permission requests for listed background work stay open.
-  Elicitations are not all cancelled implicitly: the agent must cancel each
-  elicitation it stops waiting for with an individual `$/cancel_request`, and
-  the client should answer it with the `cancel` action. Cancelling or dropping the prompt's `SentRequest` is the
-  separate JSON-RPC request-cancellation mechanism; insertion still requires a
-  successful prompt response with its message ID.
+  Closing a session or [rewinding its history](#session-rewind) can also
+  cancel foreground work. A child session reports `cancelled` when its
+  parent cancels it. While cancellation is in progress, the Agent accepts
+  new prompts and can hold them until it reports `idle`.
+  The Client should mark unfinished tool calls for the active work as
+  cancelled. Skip listed background work and tool calls that refer to
+  listed terminals. The Agent's updates determine each call's final status.
+- The Agent cancels each pending permission request or elicitation it stops
+  waiting for with `$/cancel_request`. The Agent treats those permission
+  requests as unapproved. Requests for listed background work stay open.
+  Dismiss each cancelled prompt and answer with the `cancelled` outcome
+  for permissions or the `cancel` action for elicitations. You can answer a
+  permission request early if you know it belongs to the cancelled work.
 - `set_config_option` must only name a `configId` the agent advertised for
   the session. An unknown `configId` or invalid value fails with `-32602` and
   leaves the configuration unchanged. A successful response is the complete
@@ -712,7 +711,7 @@ The reuse probe is conservative: if parsing and serializing the raw v2 request
 would change any parameter, reuse is disabled and fallback opens a fresh
 connection. That does not turn an otherwise valid v2 request into an error.
 
-## Schema changes in schema 1.5 through 1.25
+## Schema changes in schema 1.5 through 1.26
 
 The `unstable_protocol_v2` API follows the v2 schema as it changes. Schema 1.5 added
 semantic newtypes for paths, media types, IDs, and cursors, renamed
@@ -846,9 +845,9 @@ content, snapshots, and `plan_update` is not an entity patch.
 
 Protocol v2 negotiation does not select every experimental feature. Operations
 such as provider configuration require their advertised capabilities.
-Informational notices, compaction, plan updates, subagent updates, and idle
-token usage can use their documented capability-free fallbacks; accepting an
-unknown variant is not a support advertisement.
+Informational notices, compaction, plan updates, subagent updates, and
+`token_usage` need no Client capability in v2. Accepting an unknown
+variant does not advertise support.
 Unknown capability fields are ignored, while malformed known discriminators
 must not fall through to an unknown-variant fallback.
 
@@ -1056,9 +1055,9 @@ Draft v2 type changes:
 - `SessionConfigOptionCategory::Speed` marks a response speed option such as
   a fast mode toggle. It needed `unstable_speed_config_category` until schema
   1.23.
-- With `unstable_session_fork` and `unstable_session_options`,
-  `ForkSessionRequest::config_options` carries initial config option values.
-  The entries apply on top of the configuration the fork would start with.
+- With `unstable_session_fork`, use `ForkSessionRequest::config_options`
+  to override settings in the new session. The source session keeps its
+  settings.
 
 Agents must follow these replay rules:
 
@@ -1277,7 +1276,7 @@ Client projections should also follow these rules:
   [Schema 1.20](#schema-120).
 - Without a key, or with a key the agent has forgotten, a `session/prompt`
   sent again can insert a second user message. `auth/login`, `auth/logout`, `session/resume`,
-  `session/set_config_option`, `session/list`, `session/close`,
+  `session/set_config_option`, `session/options`, `session/list`, `session/close`,
   `session/delete`, `tool_call/cancel`, and `terminal/cancel` can be sent
   again as they are. A second `session/new` creates a second session. Do not
   send `session/cancel` again later: a later copy can cancel newer foreground
@@ -1583,9 +1582,8 @@ Invalid params (`-32602`) instead of acting on them:
   `command`. A server with no `type`, or with `"type": "stdio"`, is still a
   stdio server.
 - A config value with `"type": "boolean"` and a string `value`, in
-  `session/set_config_option` and, under `unstable_session_options`, in the
-  `configOptions` of a session setup request. It was read as the ID of a
-  select value.
+  `session/set_config_option` and in the `configOptions` of a session
+  setup request. It was read as the ID of a select value.
 
 Neither needs a code change. The v2 changes in this release are wording only.
 
@@ -1643,8 +1641,9 @@ in v1 and v2. See the [RFD](https://agentclientprotocol.com/rfds/quotas-and-limi
 - `AgentCapabilities::quota` (`QuotaCapabilities`) advertises both.
 - `-32003` (Quota exceeded) is `ErrorCode::QUOTA_EXCEEDED` and
   `Error::quota_exceeded()` in the SDK, and `ErrorCode::QuotaExceeded` in both
-  schema modules. Its data is a `QuotaExceededErrorData` with an optional
-  `pool_id`, `meter_id`, and `resets_at`.
+  schema modules. The optional fields on `QuotaExceededErrorData` are
+  `pool_id`, `meter_id` and `resets_at`. Their JSON names are `poolId`,
+  `meterId` and `resetsAt`.
 
 For an agent that advertises `quota`:
 
@@ -1788,13 +1787,11 @@ Three unstable rules changed without a type change:
   before the idle state update in v2. A client sends a `cursorId` when it
   holds a cursor that advertises `capabilities.fork` for the position it
   wants, and omits it otherwise.
-- With `unstable_session_options`, a client that includes `configOptions` on a
-  session setup request, or `additionalDirectories` on `session/options`,
-  sends an array. Omit the field or send an empty list when there is nothing
-  to set. In v1, an agent must not return `type: "boolean"` options from
-  `session/options`, and a client must not send `type: "boolean"` entries in
-  `configOptions`, unless the client advertised
-  `clientCapabilities.session.configOptions.boolean`.
+- Send an array for `configOptions` on a session setup request and for
+  `additionalDirectories` on `session/options`. Omit the field or send an
+  empty array when there is nothing to set. In v1, the Client must
+  advertise `clientCapabilities.session.configOptions.boolean` before the
+  Agent can offer boolean options or the Client can send boolean choices.
 
 With `unstable_quota`, when more than one meter has reached its limit, an
 agent should report in the `-32003` error the meter whose `resets_at` is the
@@ -1807,68 +1804,8 @@ The other changes in this release are wording only.
 
 ### Schema 1.25
 
-Schema 1.25 adds session rewind under the new `unstable_session_rewind`
-feature, and a `url` on quota pools.
-
-With `unstable_session_rewind`, a client can rewind a session to a session
-cursor, in v1 and v2. The agent removes the history after the cursor's
-position, and the session keeps its ID. The feature turns on
-`unstable_session_cursors`. See the
-[RFD](https://agentclientprotocol.com/rfds/session-rewind).
-
-- `RewindSessionRequest` and `RewindSessionResponse` (`session/rewind`). The
-  request takes the session ID and a required `cursor_id`.
-- `SessionUpdate::SessionRewound` (`session_rewound`) reports a rewind and
-  names the cursor that the session was rewound to.
-- `CursorCapabilities::rewind` (`CursorRewindCapabilities`) marks a cursor
-  that `session/rewind` accepts. The agent advertises no rewind capability in
-  `initialize`.
-- `ClientSessionCapabilities::rewind` (`SessionRewindCapabilities`) says that
-  the client handles `session_rewound`. A v1 client that advertises it also
-  advertises `session.cursors`. In v2, `ClientCapabilities::session` used to
-  need `unstable_prompt_suggestions` or `unstable_agent_skills`. It now also
-  exists with `unstable_session_rewind`.
-
-For an agent:
-
-- Advertise `capabilities.rewind` on a cursor, and send `session_rewound`,
-  only to a client that advertises `session.rewind`.
-- Answer `-32602` (Invalid params) for a `cursor_id` that you did not announce
-  on the session, that you no longer accept, or that does not advertise
-  `capabilities.rewind`.
-- Remove the history after the cursor's position. A rewind starts no work and
-  does not restore files. It does not reset config options, the title, the
-  plan, or usage. When one of them changes with the rewind, report it with
-  its usual update.
-- If a prompt turn (v1) or foreground work (v2) is running on the session,
-  cancel it as if `session/cancel` had arrived, and then rewind. Stop the
-  background work that the removed history started.
-- Send `session_rewound` on each connection where the session is active and
-  the client advertises the capability. For a `session/rewind` request, send
-  it before the response. The update invalidates the cursor it names and every
-  cursor anchored to a removed entity. Send no `cursor_update` for those
-  cursors, and no update for a removed entity.
-- When you rewind a session on your own, for example for an undo command,
-  send the same update with a cursor you announced. That cursor does not need
-  `capabilities.rewind`. Avoid rewinding on your own for a client that does
-  not advertise the capability.
-- A rewind is permanent. A later replay contains the remaining history and no
-  `session_rewound`.
-
-For a client:
-
-- Send `session/rewind` only with a cursor that currently advertises
-  `capabilities.rewind`. You do not need to stop the session's work first.
-  In v2, `v2::ActiveSession::rewind` sends the request.
-- When `session_rewound` arrives, remove every entity after the cursor's
-  position from your copy of the session, and discard the cursors it
-  invalidates. In v1, also remove your own copy of every prompt after that
-  position that the agent did not report.
-- The update arrives before the `session/rewind` response. Send
-  `session/prompt` after the response to continue from the remaining history.
-- In v2, if the response is lost, you can send the same request again. If
-  the first request already took effect, the retry gets `-32602`, because the
-  rewind invalidated the cursor.
+Schema 1.25 introduced session rewind as a draft feature in v1 and v2.
+[Schema 1.26](#session-rewind) removed it from v1.
 
 With `unstable_quota`, `QuotaPool::url` is the absolute URL of a page where
 the user can see the pool's usage or manage its limits. A client can show it
@@ -1885,8 +1822,131 @@ Two unstable rules changed without a type change:
   with `replay_from`. A v1 agent that advertises `sessionCapabilities.fork`
   should also advertise `loadSession`. In v2, the new session starts with no
   background work.
-- With `unstable_session_options`, a v1 client can now also send `session_id`
-  on `session/options` when the agent supports `session/fork`. Before, it
-  needed `loadSession` or `sessionCapabilities.resume`.
+- A v1 Client can send `session_id` on `session/options` when the Agent
+  supports `session/fork`. Earlier versions required `loadSession` or
+  `sessionCapabilities.resume`.
 
 The other changes in this release are wording only.
+
+### Schema 1.26
+
+#### Previewing and setting options
+
+Remove `unstable_session_options` from your Cargo features. Both protocol
+versions now include `session/options` and initial `configOptions`. Check the
+Agent's initialization response before using either. The capability must
+be present and non-null.
+
+| Protocol | Check in Rust | Option ID in a preview |
+| --- | --- | --- |
+| v1 | `init.agent_capabilities.session_capabilities.options.is_some()` | `option.id` |
+| v2 | `init.capabilities.session.as_ref().is_some_and(\|s\| s.options.is_some())` | `option.config_id` |
+
+1. Send `SessionOptionsRequest::new(cwd)` through `cx.send_request`. Use the
+   same absolute paths you plan to use for setup. Include additional
+   directories only if the Agent advertises `additionalDirectories`. Pass
+   `session_id` for a saved session, even if it is closed. In v1 the Agent
+   must support load, resume or the draft fork method. An unknown session
+   ID returns `-32002` (Resource not found). A preview does not open or
+   change the session. Avoid polling because an Agent can start a process
+   for each preview.
+2. Pass the user's choices to the request's `config_options` method in the
+   order the Agent listed them. For example, a model choice can change the
+   available reasoning levels. Use `InitialSessionConfigOption::new("model", "small")`
+   for a value ID or pass a `bool` for a toggle. A v1 Client must advertise
+   `clientCapabilities.session.configOptions.boolean` to use toggles.
+3. Pass the request to `build_session_from`, `resume_session_from` or
+   `load_session_from` (v1). With `unstable_session_fork`, you can also
+   send choices on `session/fork`. To wait for the response, use
+   `builder.block_task().start_session().await?` in v1 or
+   `builder.start_session().block_task().await?` in v2.
+4. Read the applied options from `setup.response.config_options`. In v2,
+   read the commands from `setup.response.available_commands` too. These
+   lists replace the preview, even if a list is empty.
+
+If you implement an Agent, apply choices in order to the default or
+restored settings, before replay. Skip unknown options, unavailable values
+and choices whose type no longer matches the option. Reject malformed
+entries and duplicate IDs with `-32602` (Invalid params). In v2, reject
+unsupported value types too. Return the resulting options in the response.
+See the initial value rules for
+[v1](https://agentclientprotocol.com/protocol/v1/session-config-options#initial-values)
+and [v2](https://agentclientprotocol.com/protocol/v2/session-config-options#initial-values).
+
+#### Token counts
+
+Replace `unstable_end_turn_token_usage` with `unstable_token_usage`.
+The SDK no longer exposes `usage` on a v1 `PromptResponse` or an idle
+update. In v1, handle `SessionNotification` in the `SessionMessage::Message`
+branch of your update loop. In v2, register a handler for
+`UpdateSessionNotification`.
+
+- `SessionUpdate::TokenUsage` reports newly measured tokens. Read
+  `report.usage.total_tokens` for the count. In v1, opt in with
+  `ClientSessionCapabilities::new().token_usage(TokenUsageCapabilities::new())`.
+  V2 needs no opt-in. Reports can arrive between prompts or while a
+  session is idle.
+- `SessionUpdate::UsageUpdate` can carry the running total in
+  `cumulative_usage`. It includes subagents and requires no opt-in.
+  The separate `used` field counts tokens in the current context window.
+
+Apply `cumulative_usage` as a whole, including any per-model breakdown.
+
+| Value | What to display |
+| --- | --- |
+| `MaybeUndefined::Undefined` | Keep the previous total. |
+| `MaybeUndefined::Null` | Clear the total. |
+| `MaybeUndefined::Value(total)` | Use `total.usage.total_tokens`, even if it dropped to zero. |
+
+A lower total means the Agent reset its count. Never add per-call counts,
+child session totals or earlier totals to the running total.
+
+Agents build counts with `Usage::new(total_tokens)`. Input includes cached
+tokens and output includes reasoning tokens. When both counts are present,
+their sum must equal the total. Send `TokenUsage::new(usage)` once per model
+call when possible, on the session that made it. If you only know a running
+total, send the change since your last report. Leave out estimates and skip
+these updates during replay.
+
+Send these counts before the v1 prompt response or the v2 idle update. If
+you send per-call counts, also report the total when work ends. Pass
+`CumulativeUsage::new(total)` to `UsageUpdate::cumulative_usage`. V1 still
+requires `used` and `size` on this update. V2 can send the total alone.
+See [token usage in v1](https://agentclientprotocol.com/protocol/v1/draft/prompt-turn#token-usage-unstable)
+and [v2](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#token-usage-unstable).
+
+#### Session rewind
+
+Enable `unstable_protocol_v2` and `unstable_session_rewind` to rewind a
+session in place. V1 retains cursors and cursor-based forks. It cannot
+reliably identify every user message to remove after a rewind.
+
+1. Advertise `capabilities.session.rewind` with
+   `ClientSessionCapabilities::rewind` during initialization. The Agent
+   advertises `capabilities.rewind` on each cursor it accepts.
+2. Call `v2::ActiveSession::rewind` with the ID of an eligible cursor on
+   the active session. An unknown or inactive session returns `-32002`
+   with `data.sessionId`. An unknown, expired or unsupported cursor
+   returns `-32602`.
+3. Apply `SessionUpdate::SessionRewound` when it arrives, even if the
+   Agent initiated the rewind. Remove history after the cursor. A
+   `before` anchor also removes the item it points to. An `after` anchor
+   keeps it. Discard the named cursor and every cursor anchored to a
+   removed item. Retrying after success returns `-32602`.
+4. Wait for success before sending an edited prompt. If you use
+   `send_prompt_blocks_with_key`, supply a new idempotency key.
+
+The Agent cancels foreground work and stops background work started by
+removed items. It reports the end of that work, including `idle` with
+`stopReason: "cancelled"` for cancelled foreground work. Even a failed
+request can stop work. The Agent sends `session_rewound` after these
+updates and before the success response on every active connection that
+opted in. It can initiate a rewind to an announced cursor without offering
+that cursor for Client requests.
+
+Rewinding preserves the session ID, files, title, configuration, plan and
+usage. Later replays and forks include only the remaining history. Do not
+replay `session_rewound`. Rebuild cursors from `cursor_update` on a full
+replay. On a resume without replay, keep existing cursors until the Agent
+invalidates them. See
+[session rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind).

@@ -159,15 +159,16 @@ impl<Counterpart> ConnectionTo<Counterpart>
 where
     Counterpart: HasPeer<Agent>,
 {
-    /// Build a draft protocol v2 `session/new` request.
+    /// Builds a `session/new` request for an absolute working directory.
     ///
-    /// `cwd` must be an absolute path: ACP requires one, and the SDK sends it
-    /// without checking.
+    /// The SDK sends `cwd` as supplied. Use [`Self::build_session_cwd`] for
+    /// the current directory or [`Self::build_session_from`] to set initial
+    /// configuration options.
     pub fn build_session(&self, cwd: impl AsRef<Path>) -> SessionBuilder<Counterpart> {
         SessionBuilder::new(self, v2::NewSessionRequest::new(cwd.as_ref()))
     }
 
-    /// Build a draft protocol v2 session using the current working directory.
+    /// Calls [`Self::build_session`] with the current working directory.
     ///
     /// # Errors
     ///
@@ -179,7 +180,48 @@ where
         Ok(self.build_session(cwd))
     }
 
-    /// Build a draft protocol v2 session from an existing `session/new` request.
+    /// Builds a session from a complete [`NewSessionRequest`](v2::NewSessionRequest).
+    ///
+    /// If the Agent advertises `capabilities.session.options`, you can preview
+    /// the options and commands with [`SessionOptionsRequest`](v2::SessionOptionsRequest).
+    /// Pass the user's choices to [`NewSessionRequest::config_options()`](v2::NewSessionRequest::config_options())
+    /// in the order the Agent listed them. Use the options and commands in
+    /// [`SessionSetup::response`] once the session starts.
+    ///
+    /// # Example
+    ///
+    /// Enable brief greetings if the Agent offers them. Here `cx` is the
+    /// connection, `init` is the initialization response and `cwd` is the
+    /// absolute path to the workspace.
+    ///
+    /// ```no_run
+    /// use agent_client_protocol::v2::schema::{
+    ///     InitialSessionConfigOption, NewSessionRequest, SessionConfigId, SessionConfigKind,
+    ///     SessionOptionsRequest,
+    /// };
+    /// # async fn start(cx: agent_client_protocol::v2::ConnectionTo<agent_client_protocol::Agent>,
+    /// #     init: agent_client_protocol::v2::schema::InitializeResponse,
+    /// #     cwd: &std::path::Path) -> agent_client_protocol::Result<()> {
+    /// let mut request = NewSessionRequest::new(cwd);
+    /// let session = init.capabilities.session.as_ref();
+    /// if session.is_some_and(|caps| caps.options.is_some()) {
+    ///     let query = SessionOptionsRequest::new(cwd);
+    ///     let preview = cx.send_request(query).block_task().await?;
+    ///     let brief = SessionConfigId::new("brief");
+    ///     let offers_brief_greeting = preview.config_options.iter().any(|option| {
+    ///         option.config_id == brief && matches!(option.kind, SessionConfigKind::Boolean(_))
+    ///     });
+    ///     if offers_brief_greeting {
+    ///         let choice = InitialSessionConfigOption::new(brief, true);
+    ///         request = request.config_options(vec![choice]);
+    ///     }
+    /// }
+    /// let builder = cx.build_session_from(request);
+    /// let setup = builder.start_session().block_task().await?;
+    /// let applied = setup.response.config_options;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build_session_from(
         &self,
         request: v2::NewSessionRequest,
@@ -187,14 +229,10 @@ where
         SessionBuilder::new(self, request)
     }
 
-    /// Build an unstable draft protocol v2 `session/fork` request.
+    /// Builds a `session/fork` request for an absolute working directory.
     ///
-    /// This helper is available with the `unstable_session_fork` feature. Call
-    /// [`ForkSessionBuilder::start_session`] to publish the request and
-    /// obtain a command handle for the newly created fork.
-    ///
-    /// `cwd` must be an absolute path: ACP requires one, and the SDK sends it
-    /// without checking.
+    /// Use [`Self::fork_session_from`] to select a cursor or set initial options.
+    /// Call [`ForkSessionBuilder::start_session`] to create the fork.
     #[cfg(feature = "unstable_session_fork")]
     pub fn fork_session(
         &self,
@@ -204,11 +242,13 @@ where
         self.fork_session_from(v2::ForkSessionRequest::new(session_id, cwd.as_ref()))
     }
 
-    /// Build an unstable draft protocol v2 `session/fork` request from an
-    /// existing request.
+    /// Builds a session from a complete [`ForkSessionRequest`](v2::ForkSessionRequest).
     ///
-    /// This helper is available with the `unstable_session_fork` feature. Call
-    /// [`ForkSessionBuilder::start_session`] to publish the request.
+    /// If the Agent advertises `capabilities.session.options`, preview the
+    /// source session's settings with
+    /// [`SessionOptionsRequest::session_id()`](v2::SessionOptionsRequest::session_id()).
+    /// Use [`ForkSessionRequest::config_options()`](v2::ForkSessionRequest::config_options())
+    /// to override those settings in the new session. The source stays unchanged.
     #[cfg(feature = "unstable_session_fork")]
     pub fn fork_session_from(
         &self,
@@ -217,14 +257,10 @@ where
         ForkSessionBuilder::new(self, request)
     }
 
-    /// Build a draft protocol v2 `session/resume` request.
+    /// Builds a `session/resume` request for an absolute working directory.
     ///
     /// Use [`Self::resume_session_from`] to request history replay or set
-    /// other optional resume parameters. Call
-    /// [`ResumeSessionBuilder::start_session`] to publish the request.
-    ///
-    /// `cwd` must be an absolute path: ACP requires one, and the SDK sends it
-    /// without checking.
+    /// initial options. Call [`ResumeSessionBuilder::start_session`] to resume.
     pub fn resume_session(
         &self,
         session_id: impl Into<v2::SessionId>,
@@ -233,14 +269,17 @@ where
         self.resume_session_from(v2::ResumeSessionRequest::new(session_id, cwd.as_ref()))
     }
 
-    /// Build a draft protocol v2 `session/resume` request from an existing request.
+    /// Builds a session from a complete [`ResumeSessionRequest`](v2::ResumeSessionRequest).
     ///
-    /// Register typed session update handlers before connecting. When the
-    /// request asks for replay, the agent sends those updates before the
-    /// [`v2::schema::ResumeSessionResponse`](v2::ResumeSessionResponse), and
-    /// ends the replayed history with a
-    /// [`v2::schema::ReplayComplete`](v2::ReplayComplete) update. Call
-    /// [`ResumeSessionBuilder::start_session`] to publish the request.
+    /// If the Agent advertises `capabilities.session.options`, use
+    /// [`ResumeSessionRequest::config_options()`](v2::ResumeSessionRequest::config_options())
+    /// to override saved settings. The Agent applies the choices before
+    /// replay and returns the resulting options in [`SessionSetup::response`].
+    ///
+    /// Register session update handlers before connecting. When you request
+    /// replay, the Agent sends the history followed by
+    /// [`ReplayComplete`](v2::ReplayComplete). Every successful resume sends
+    /// the current session state before the response, even without replay.
     pub fn resume_session_from(
         &self,
         request: v2::ResumeSessionRequest,
@@ -374,7 +413,7 @@ where
     /// The downstream request is ordered and inherits cancellation from the
     /// upstream request. On success, this helper installs session routing before
     /// later inbound traffic is processed, forwards the complete response, and
-    /// spawns `op` with an [`SessionSetup`] containing the command-only
+    /// spawns `op` with a [`SessionSetup`] containing the command-only
     /// session handle plus the complete setup response. Inbound updates and
     /// interactive requests remain independent connection traffic.
     ///
@@ -746,7 +785,7 @@ where
     /// cancellation from the upstream request.
     ///
     /// On success, the helper forwards the complete response and spawns `op`
-    /// with an [`SessionSetup`] containing the command-only session handle
+    /// with a [`SessionSetup`] containing the command-only session handle
     /// plus that response. The callback runs outside the ordered response
     /// barrier, so it may wait for later connection traffic without
     /// deadlocking the dispatch loop.
@@ -794,22 +833,12 @@ where
     }
 }
 
-/// A protocol v2 session and the response of the request that set it up.
+/// An active v2 session and the full response that opened it.
 ///
-/// Every setup method returns one: [`SessionBuilder::start_session`]
-/// (`session/new`), [`ResumeSessionBuilder::start_session`]
-/// (`session/resume`) and, with `unstable_session_fork`,
-/// `ForkSessionBuilder::start_session` (`session/fork`), and their
-/// `on_proxy_session_start` callbacks receive one too. The response is the
-/// complete, operation-specific setup response; it is kept next to the
-/// session rather than inside [`ActiveSession`], so the setup response lives
-/// in the same place for every setup method.
-///
-/// New fields may be added, so destructure with `..`:
-///
-/// ```ignore
-/// let SessionSetup { session, response, .. } = setup;
-/// ```
+/// [`SessionBuilder::start_session`] and [`ResumeSessionBuilder::start_session`]
+/// return this pair, as does `ForkSessionBuilder::start_session` with
+/// `unstable_session_fork`. Their `on_proxy_session_start` callbacks receive
+/// it too. Destructure with `let SessionSetup { session, response, .. } = setup;`.
 #[non_exhaustive]
 #[derive(Debug)]
 pub struct SessionSetup<Link, Response>
@@ -818,16 +847,21 @@ where
 {
     /// The command handle for the session.
     pub session: ActiveSession<Link>,
-    /// The complete response of the request that set the session up.
+    /// The full setup response. Its `config_options` and `available_commands`
+    /// replace both lists from the preview and any earlier updates.
     pub response: Response,
 }
 
-/// Cloneable command handle for a draft protocol v2 session.
+/// A cloneable handle for sending commands to a v2 session.
 ///
-/// Inbound protocol traffic is intentionally not owned by this value. Receive
-/// authoritative [`v2::schema::UpdateSessionNotification`](v2::UpdateSessionNotification) values and interactive
-/// requests such as [`v2::schema::RequestPermissionRequest`](v2::RequestPermissionRequest) through typed handlers
-/// installed on [`v2::Builder`](crate::v2::Builder).
+/// Register handlers on [`Client.v2()`](crate::Client::v2) before connecting
+/// to receive [`UpdateSessionNotification`](v2::UpdateSessionNotification)
+/// and requests such as [`RequestPermissionRequest`](v2::RequestPermissionRequest).
+/// The handle does not store incoming updates.
+///
+/// With `unstable_token_usage`, handle `token_usage` for newly measured
+/// tokens and `usage_update.cumulativeUsage` for the running total. Neither
+/// needs a Client capability. Reports can arrive while the session is idle.
 #[derive(Debug, Clone)]
 pub struct ActiveSession<Link>
 where
@@ -951,15 +985,14 @@ where
     /// inserted still succeeds with its `messageId`. Work in the latest
     /// `background` list is not covered and keeps running.
     ///
-    /// If foreground work was active, cancellation completes when the agent
-    /// reports an `idle` state update with [`v2::schema::StopReason::Cancelled`](v2::StopReason::Cancelled); no
-    /// idle update is required when nothing was running. The agent sends that
-    /// update before it starts new foreground work in the session, and it does
-    /// not reject a prompt because cancellation is in progress. `cancelled` is
-    /// only reported for work the client cancelled, through this notification
-    /// or by closing the session, and for a child session whose parent
-    /// cancelled its work. The client should immediately mark unfinished tool
-    /// calls for the active work as cancelled.
+    /// If foreground work was active, the Agent reports `idle` with
+    /// [`StopReason::Cancelled`](v2::StopReason::Cancelled) before starting
+    /// new foreground work. An idle session needs no further idle update.
+    /// The Agent accepts new prompts while cancellation is in progress.
+    /// Mark unfinished tool calls for the cancelled work as cancelled.
+    ///
+    /// Closing a session or rewinding its history can also cancel foreground
+    /// work. A child session reports `cancelled` when its parent cancels it.
     ///
     /// Keep accepting updates after sending this notification. Updates for
     /// listed background work can arrive after the `idle` update. To stop a
@@ -1017,25 +1050,31 @@ where
         )
     }
 
-    /// Rewind the session to the cursor that `cursor_id` names.
+    /// Requests a permanent rewind to a cursor in this session.
     ///
-    /// The agent removes the session's history after the cursor's position.
-    /// The session keeps its ID. A rewind does not restore files.
+    /// Enable `unstable_session_rewind` and advertise
+    /// [`capabilities.session.rewind`](v2::ClientSessionCapabilities::rewind())
+    /// during initialization. Pass the ID of a cursor the Agent announced for
+    /// this session with [`capabilities.rewind`](v2::CursorCapabilities::rewind()).
+    /// The Agent removes history after the cursor. The session keeps its ID.
+    /// Rewinding leaves files unchanged.
     ///
-    /// Pass a cursor whose `capabilities` include `rewind`. The agent rejects
-    /// any other cursor with `-32602` (Invalid params). An agent offers
-    /// `rewind` on its cursors only to a client that advertises the
-    /// `session.rewind` capability in `initialize`.
+    /// Apply [`SessionUpdate::SessionRewound`](v2::SessionUpdate::SessionRewound)
+    /// in your update handler as soon as it arrives, even if the Agent initiated
+    /// the rewind. Discard the named cursor and any cursor anchored to a removed
+    /// item. The Agent reports any work it stops before this update and sends
+    /// the update before the success response.
     ///
-    /// If foreground work is running, the agent cancels it as if
-    /// `session/cancel` had been sent. It also stops background work that the
-    /// removed history started. Before it responds, the agent sends a
-    /// `session_rewound` update. That update invalidates the cursor it names
-    /// and every cursor anchored to a removed entity.
+    /// Wait for success before sending an edited prompt. If you use
+    /// [`Self::send_prompt_blocks_with_key`], supply a new idempotency key.
+    /// See [Session rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind).
     ///
-    /// This helper is available with the `unstable_session_rewind` feature.
+    /// # Errors
     ///
-    /// See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+    /// An unknown or inactive session returns `-32002` (Resource not found).
+    /// An invalid cursor returns `-32602` (Invalid params). Retrying after
+    /// success returns this error because the rewind invalidated the cursor.
+    /// Even a failed request can cancel foreground work.
     #[cfg(feature = "unstable_session_rewind")]
     pub fn rewind(
         &self,

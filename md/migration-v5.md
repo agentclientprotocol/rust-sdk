@@ -217,8 +217,9 @@ session's update stream, and `v1::SessionMessage` changed to carry it:
 
 - `SessionMessage::StopReason(StopReason)` is now
   `SessionMessage::PromptResponse(Result<PromptResponse, Error>)`. It keeps
-  the full `PromptResponse`, including `usage` and `_meta`, which used to be
-  dropped.
+  the full `PromptResponse`, including `_meta`. Since schema 1.26,
+  [token counts](./protocol-v2.md#token-counts) arrive as `session/update`
+  notifications in `SessionMessage::Message` with `unstable_token_usage`.
 - `SessionMessage::SessionMessage(Dispatch)` is now
   `SessionMessage::Message(v1::Dispatch)`, whose request handles are typed
   for v1. Call `.into_raw()` before handing it to `MatchDispatch`.

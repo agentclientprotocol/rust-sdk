@@ -9,8 +9,9 @@ use crate::v1::schema::{
     InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
     LoadSessionRequest, LoadSessionResponse, LogoutRequest, LogoutResponse, NewSessionRequest,
     NewSessionResponse, PromptRequest, PromptResponse, ResumeSessionRequest, ResumeSessionResponse,
-    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-    SetSessionModeResponse, SetSessionTitleRequest, SetSessionTitleResponse,
+    SessionOptionsRequest, SessionOptionsResponse, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
+    SetSessionTitleRequest, SetSessionTitleResponse,
 };
 #[cfg(feature = "unstable_llm_providers")]
 use crate::v1::schema::{
@@ -21,10 +22,6 @@ use crate::v1::schema::{
 use crate::v1::schema::{ForkSessionRequest, ForkSessionResponse};
 #[cfg(feature = "unstable_quota")]
 use crate::v1::schema::{QuotaStatusRequest, QuotaStatusResponse};
-#[cfg(feature = "unstable_session_rewind")]
-use crate::v1::schema::{RewindSessionRequest, RewindSessionResponse};
-#[cfg(feature = "unstable_session_options")]
-use crate::v1::schema::{SessionOptionsRequest, SessionOptionsResponse};
 #[cfg(feature = "unstable_session_status")]
 use crate::v1::schema::{SessionStatusRequest, SessionStatusResponse};
 
@@ -70,12 +67,6 @@ impl_jsonrpc_request!(
 
 #[cfg(feature = "unstable_session_fork")]
 impl_jsonrpc_request!(ForkSessionRequest, ForkSessionResponse, "session/fork");
-#[cfg(feature = "unstable_session_rewind")]
-impl_jsonrpc_request!(
-    RewindSessionRequest,
-    RewindSessionResponse,
-    "session/rewind"
-);
 #[cfg(feature = "unstable_session_archive")]
 impl_jsonrpc_request!(
     ArchiveSessionRequest,
@@ -94,7 +85,6 @@ impl_jsonrpc_request!(
     SessionStatusResponse,
     "session/status"
 );
-#[cfg(feature = "unstable_session_options")]
 impl_jsonrpc_request!(
     SessionOptionsRequest,
     SessionOptionsResponse,

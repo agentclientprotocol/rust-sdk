@@ -75,12 +75,31 @@ JSON command form:
 
 ### Protocol v1
 
-The binary handles every stable client-to-agent v1 request and notification:
-`initialize`, `authenticate`, `logout`, `session/new`, `session/load`, `session/list`,
-`session/delete`, `session/resume`, `session/close`, `session/set_mode`,
-`session/set_config_option`, `session/prompt`, and `session/cancel`.
-Closing is idempotent: `session/close` of an unknown or already-closed session succeeds with the
-empty result, like `session/delete`.
+Testy supports these v1 methods.
+
+| Operation | Methods |
+| --- | --- |
+| Connect and authenticate | `initialize`, `authenticate`, `logout` |
+| Preview or open a session | `session/options`, `session/new`, `session/load`, `session/resume` |
+| Manage sessions | `session/list`, `session/close`, `session/delete` |
+| Change settings | `session/set_mode`, `session/set_config_option` |
+| Run a prompt | `session/prompt`, `session/cancel` |
+
+Send `session/options` with an absolute `cwd` to preview Testy's modes and
+`verbosity` setting. Use absolute paths in `additionalDirectories` too.
+Include the original `cwd` and `sessionId` to preview a saved session.
+A preview never opens a session or adds it to `session/list`.
+
+To test initial settings, pass `InitialSessionConfigOption::new("verbosity", "brief")`
+in `config_options` on a new, load or resume request. Testy accepts `brief`,
+`normal` (the default) and `verbose`. It ignores unavailable choices and
+rejects duplicate IDs with `-32602` (Invalid params).
+
+Testy lists only active sessions. Closing a session keeps its settings.
+Deleting it clears them. Both requests succeed for an unknown session.
+Previewing a deleted or unknown session returns `-32002` (Resource not found).
+For tests that need a specific ID, loading or resuming an unknown ID creates
+a session with that ID.
 
 The `full` scenario sends every stable agent-to-client callback request:
 `session/request_permission`, `fs/write_text_file`, `fs/read_text_file`, `terminal/create`,
