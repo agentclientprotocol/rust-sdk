@@ -9,21 +9,22 @@ use agent_client_protocol::v1::schema::{
     AvailableCommandsUpdate, CancelNotification, CloseSessionRequest, CloseSessionResponse,
     ConfigOptionUpdate, ContentBlock, ContentChunk, Cost, CreateTerminalRequest, CurrentModeUpdate,
     DeleteSessionRequest, DeleteSessionResponse, Diff, EmbeddedResource, EmbeddedResourceResource,
-    HttpHeader, ImageContent, InitializeRequest, InitializeResponse, ListSessionsRequest,
-    ListSessionsResponse, LoadSessionRequest, LoadSessionResponse, LogoutCapabilities,
-    LogoutRequest, LogoutResponse, McpCapabilities, McpServer, MessageId, NewSessionRequest,
-    NewSessionResponse, PermissionOption, PermissionOptionKind, Plan, PlanEntry, PlanEntryPriority,
-    PlanEntryStatus, PromptCapabilities, PromptRequest, PromptResponse, ReadTextFileRequest,
-    RequestPermissionRequest, ResourceLink, ResumeSessionRequest, ResumeSessionResponse,
-    SessionAdditionalDirectoriesCapabilities, SessionCapabilities, SessionCloseCapabilities,
-    SessionConfigId, SessionConfigOption, SessionConfigSelectOption, SessionConfigValueId,
-    SessionDeleteCapabilities, SessionId, SessionInfo, SessionInfoUpdate, SessionListCapabilities,
-    SessionMode, SessionModeId, SessionModeState, SessionNotification, SessionResumeCapabilities,
-    SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
-    SetSessionModeRequest, SetSessionModeResponse, StopReason, Terminal, TerminalId,
-    TerminalOutputRequest, TextContent, TextResourceContents, ToolCall, ToolCallContent,
-    ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
-    UnstructuredCommandInput, UsageUpdate, WriteTextFileRequest,
+    HttpHeader, ImageContent, InitialSessionConfigOption, InitializeRequest, InitializeResponse,
+    ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
+    LogoutCapabilities, LogoutRequest, LogoutResponse, McpCapabilities, McpServer, MessageId,
+    NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionKind, Plan, PlanEntry,
+    PlanEntryPriority, PlanEntryStatus, PromptCapabilities, PromptRequest, PromptResponse,
+    ReadTextFileRequest, RequestPermissionRequest, ResourceLink, ResumeSessionRequest,
+    ResumeSessionResponse, SessionAdditionalDirectoriesCapabilities, SessionCapabilities,
+    SessionCloseCapabilities, SessionConfigId, SessionConfigOption, SessionConfigSelectOption,
+    SessionConfigValueId, SessionDeleteCapabilities, SessionId, SessionInfo, SessionInfoUpdate,
+    SessionListCapabilities, SessionMode, SessionModeId, SessionModeState, SessionNotification,
+    SessionOptionsCapabilities, SessionOptionsRequest, SessionOptionsResponse,
+    SessionResumeCapabilities, SessionUpdate, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
+    Terminal, TerminalId, TerminalOutputRequest, TextContent, TextResourceContents, ToolCall,
+    ToolCallContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind, UnstructuredCommandInput, UsageUpdate, WriteTextFileRequest,
 };
 use agent_client_protocol::v1::schema::{
     CompleteElicitationNotification, CreateElicitationRequest, ElicitationAction,
@@ -33,27 +34,34 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::{Agent, Client, ConnectTo, JsonRpcRequest};
 use anyhow::Result;
-use std::collections::BTreeMap;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 const TESTY_AGENT_AUTH_METHOD_ID: &str = "testy-agent-auth";
 
-/// Session data for each active session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionLifecycle {
+    Active,
+    Closed,
+    /// Retain cancellation state until the last active prompt finishes.
+    Deleting,
+}
+
+/// Session data retained for previews and restores.
 #[derive(Clone, Debug)]
 struct SessionData {
     cwd: PathBuf,
     additional_directories: Vec<PathBuf>,
     mcp_servers: Vec<McpServer>,
     current_mode_id: SessionModeId,
-    current_config_value: SessionConfigValueId,
+    verbosity: SessionConfigValueId,
     title: String,
     updated_at: String,
     cancelled: bool,
     pending_cancel_status: bool,
-    closed: bool,
+    lifecycle: SessionLifecycle,
     active_prompts: u64,
 }
 
@@ -65,6 +73,14 @@ struct TestyState {
     next_tool_call_id: u64,
     authenticated_methods: HashSet<String>,
     client_elicitation_capabilities: Option<ElicitationCapabilities>,
+}
+
+impl TestyState {
+    fn active_session_mut(&mut self, id: &SessionId) -> Option<&mut SessionData> {
+        self.sessions
+            .get_mut(id)
+            .filter(|session| session.lifecycle == SessionLifecycle::Active)
+    }
 }
 
 impl Default for TestyState {
@@ -80,12 +96,15 @@ impl Default for TestyState {
     }
 }
 
-/// A deterministic ACP test agent.
+/// A deterministic ACP v1 Agent for testing Clients.
 ///
-/// Implements `ConnectTo<Client>` and handles every stable client-to-agent ACP
-/// request and notification. Prompt text is parsed as a JSON [`TestyCommand`];
-/// if parsing fails, a few short plain-text commands are recognized and all
-/// other prompts behave like [`TestyCommand::Greet`].
+/// Connect with [`Client.v1()`](Client::v1) and send a [`TestyCommand`] as
+/// prompt text. Testy also recognizes short commands such as `full` and
+/// `callbacks`. Other text runs [`TestyCommand::Greet`].
+///
+/// Send a [`SessionOptionsRequest`] to preview the mode and `verbosity`
+/// without opening a session. Closing a session preserves its settings
+/// for later previews, loads and resumes. Deleting it clears them.
 #[derive(Clone, Debug)]
 pub struct Testy {
     state: Arc<Mutex<TestyState>>,
@@ -106,22 +125,77 @@ impl Testy {
         self.state.lock().expect("testy state lock poisoned")
     }
 
-    fn create_session(
+    fn session_options(
         &self,
+        request: SessionOptionsRequest,
+    ) -> Result<SessionOptionsResponse, agent_client_protocol::Error> {
+        validate_workspace_paths(&request.cwd, &request.additional_directories)?;
+        let Some(id) = request.session_id else {
+            return Ok(SessionData::new(request.cwd).options());
+        };
+        let state = self.lock_state();
+        let session = state
+            .sessions
+            .get(&id)
+            .ok_or_else(|| session_not_found(&id))?;
+        session.ensure_restorable(&id, &request.cwd)?;
+        Ok(session.options())
+    }
+
+    // Tests can load or resume a chosen ID without creating a session first.
+    // Only those requests and session/new create entries. A preview never does.
+    fn open_session(
+        &self,
+        session_id: Option<SessionId>,
         cwd: PathBuf,
         additional_directories: Vec<PathBuf>,
         mcp_servers: Vec<McpServer>,
-    ) -> (SessionId, SessionData) {
-        let mut state = self.lock_state();
-        let session = SessionData::new(cwd, additional_directories, mcp_servers);
-        loop {
-            let session_id = SessionId::new(format!("testy-session-{}", state.next_session_id));
-            state.next_session_id += 1;
-            if !state.sessions.contains_key(&session_id) {
-                state.sessions.insert(session_id.clone(), session.clone());
-                return (session_id, session);
+        config_options: &[InitialSessionConfigOption],
+    ) -> Result<(SessionId, SessionOptionsResponse), agent_client_protocol::Error> {
+        validate_workspace_paths(&cwd, &additional_directories)?;
+        // Reject duplicates before allocating an ID or changing a saved session.
+        let mut seen_ids = HashSet::new();
+        let mut verbosity = None;
+        for option in config_options {
+            if !seen_ids.insert(&option.config_id) {
+                return Err(invalid_params(format!(
+                    "duplicate config option `{}`",
+                    option.config_id
+                )));
+            }
+            if is_supported_config_id(&option.config_id) {
+                verbosity = option
+                    .value
+                    .as_value_id()
+                    .filter(|id| is_supported_verbosity(id));
             }
         }
+
+        let mut state = self.lock_state();
+        let session_id = session_id.unwrap_or_else(|| {
+            loop {
+                let id = SessionId::new(format!("testy-session-{}", state.next_session_id));
+                state.next_session_id += 1;
+                if !state.sessions.contains_key(&id) {
+                    break id;
+                }
+            }
+        });
+        let session = match state.sessions.entry(session_id.clone()) {
+            Entry::Vacant(entry) => entry.insert(SessionData::new(cwd)),
+            Entry::Occupied(entry) => {
+                let session = entry.into_mut();
+                session.ensure_restorable(&session_id, &cwd)?;
+                session.lifecycle = SessionLifecycle::Active;
+                session
+            }
+        };
+        session.additional_directories = additional_directories;
+        session.mcp_servers = mcp_servers;
+        if let Some(value) = verbosity {
+            session.verbosity = value.clone();
+        }
+        Ok((session_id, session.options()))
     }
 
     fn next_message_id(&self, prefix: &str) -> MessageId {
@@ -138,24 +212,6 @@ impl Testy {
         tool_call_id
     }
 
-    fn upsert_session(
-        &self,
-        session_id: SessionId,
-        cwd: PathBuf,
-        additional_directories: Vec<PathBuf>,
-        mcp_servers: Vec<McpServer>,
-    ) -> SessionData {
-        let mut state = self.lock_state();
-        let session = state
-            .sessions
-            .entry(session_id)
-            .or_insert_with(|| SessionData::new(cwd.clone(), vec![], vec![]));
-        session.cwd = cwd;
-        session.additional_directories = additional_directories;
-        session.mcp_servers = mcp_servers;
-        session.clone()
-    }
-
     fn get_session(
         &self,
         session_id: &SessionId,
@@ -170,9 +226,7 @@ impl Testy {
     fn begin_prompt(&self, session_id: &SessionId) -> Result<(), agent_client_protocol::Error> {
         let mut state = self.lock_state();
         let session = state
-            .sessions
-            .get_mut(session_id)
-            .filter(|session| !session.closed)
+            .active_session_mut(session_id)
             .ok_or_else(|| session_not_found(session_id))?;
         session.active_prompts += 1;
         Ok(())
@@ -183,14 +237,13 @@ impl Testy {
         let Some(session) = state.sessions.get_mut(session_id) else {
             return StopReason::Cancelled;
         };
-        let cancelled = session.cancelled || session.closed;
+        let cancelled = session.cancelled || session.lifecycle != SessionLifecycle::Active;
         session.active_prompts = session.active_prompts.saturating_sub(1);
-        if cancelled && !session.closed && session.active_prompts == 0 {
+        if session.active_prompts == 0 {
             session.cancelled = false;
-        }
-        let remove_session = session.closed && session.active_prompts == 0;
-        if remove_session {
-            state.sessions.remove(session_id);
+            if session.lifecycle == SessionLifecycle::Deleting {
+                state.sessions.remove(session_id);
+            }
         }
         if cancelled {
             StopReason::Cancelled
@@ -207,26 +260,26 @@ impl Testy {
     }
 
     fn mark_cancelled(&self, session_id: &SessionId) {
-        let did_cancel = if let Some(session) = self.lock_state().sessions.get_mut(session_id) {
-            if session.active_prompts == 0 {
-                session.pending_cancel_status = true;
-            } else {
-                session.cancelled = true;
-            }
-            true
-        } else {
-            false
+        let mut state = self.lock_state();
+        let Some(session) = state.active_session_mut(session_id) else {
+            return;
         };
-        if did_cancel {
-            self.cancel_notify.notify_waiters();
+        if session.active_prompts == 0 {
+            session.pending_cancel_status = true;
+            return;
         }
+        session.cancelled = true;
+        drop(state);
+        self.cancel_notify.notify_waiters();
     }
 
     fn is_cancelled(&self, session_id: &SessionId) -> bool {
         self.lock_state()
             .sessions
             .get(session_id)
-            .is_some_and(|session| session.cancelled || session.closed)
+            .is_some_and(|session| {
+                session.cancelled || session.lifecycle != SessionLifecycle::Active
+            })
     }
 
     fn take_cancelled(&self, session_id: &SessionId) -> bool {
@@ -268,6 +321,7 @@ impl Testy {
             .session_capabilities(
                 SessionCapabilities::new()
                     .list(SessionListCapabilities::new())
+                    .options(SessionOptionsCapabilities::new())
                     .delete(SessionDeleteCapabilities::new())
                     .additional_directories(SessionAdditionalDirectoriesCapabilities::new())
                     .resume(SessionResumeCapabilities::new())
@@ -341,7 +395,7 @@ impl Testy {
         request: ListSessionsRequest,
         responder: Responder<ListSessionsResponse>,
     ) -> Result<(), agent_client_protocol::Error> {
-        // Testy returns every session in one page and never issues a
+        // Testy lists active sessions in one page and never issues a
         // `nextCursor`, so any cursor a client sends is invalid.
         if let Some(cursor) = &request.cursor {
             return responder.respond_with_error(invalid_params(format!(
@@ -353,7 +407,8 @@ impl Testy {
             .sessions
             .iter()
             .filter(|(_, session)| {
-                !session.closed && request.cwd.as_ref().is_none_or(|cwd| cwd == &session.cwd)
+                session.lifecycle == SessionLifecycle::Active
+                    && request.cwd.as_ref().is_none_or(|cwd| cwd == &session.cwd)
             })
             .map(|(session_id, session)| {
                 SessionInfo::new(session_id.clone(), session.cwd.clone())
@@ -371,20 +426,14 @@ impl Testy {
         request: DeleteSessionRequest,
         responder: Responder<DeleteSessionResponse>,
     ) -> Result<(), agent_client_protocol::Error> {
-        let (remove_session, did_cancel) = {
-            let mut state = self.lock_state();
-            let Some(session) = state.sessions.get_mut(&request.session_id) else {
-                return responder.respond(DeleteSessionResponse::new());
-            };
-            session.cancelled = true;
-            session.closed = true;
-            (session.active_prompts == 0, true)
-        };
-        if did_cancel {
-            self.cancel_notify.notify_waiters();
-        }
-        if remove_session {
-            self.lock_state().sessions.remove(&request.session_id);
+        let mut state = self.lock_state();
+        if let Some(session) = state.sessions.get_mut(&request.session_id) {
+            if session.active_prompts == 0 {
+                state.sessions.remove(&request.session_id);
+            } else {
+                session.lifecycle = SessionLifecycle::Deleting;
+                self.cancel_notify.notify_waiters();
+            }
         }
         responder.respond(DeleteSessionResponse::new())
     }
@@ -394,26 +443,13 @@ impl Testy {
         request: CloseSessionRequest,
         responder: Responder<CloseSessionResponse>,
     ) -> Result<(), agent_client_protocol::Error> {
-        let (remove_session, did_cancel) = {
-            let mut state = self.lock_state();
-            let Some(session) = state
-                .sessions
-                .get_mut(&request.session_id)
-                .filter(|session| !session.closed)
-            else {
-                // Closing is idempotent: an unknown or already-closed session
-                // closes successfully.
-                return responder.respond(CloseSessionResponse::new());
-            };
-            session.cancelled = true;
-            session.closed = true;
-            (session.active_prompts == 0, true)
-        };
-        if did_cancel {
+        if let Some(session) = self.lock_state().active_session_mut(&request.session_id) {
+            // Keep the mode and verbosity for previews and later restores.
+            session.lifecycle = SessionLifecycle::Closed;
+            session.mcp_servers.clear();
+            session.pending_cancel_status = false;
+            session.cancelled = session.active_prompts > 0;
             self.cancel_notify.notify_waiters();
-        }
-        if remove_session {
-            self.lock_state().sessions.remove(&request.session_id);
         }
         responder.respond(CloseSessionResponse::new())
     }
@@ -431,11 +467,7 @@ impl Testy {
         }
 
         let mut state = self.lock_state();
-        let Some(session) = state
-            .sessions
-            .get_mut(&request.session_id)
-            .filter(|session| !session.closed)
-        else {
+        let Some(session) = state.active_session_mut(&request.session_id) else {
             return responder.respond_with_error(session_not_found(&request.session_id));
         };
         session.current_mode_id = request.mode_id;
@@ -454,11 +486,10 @@ impl Testy {
             )));
         }
 
-        let selected_value = match config_value_id_from_request(&request) {
-            Ok(value) => value,
-            Err(error) => return responder.respond_with_error(error),
+        let Some(selected_value) = request.value.as_value_id() else {
+            return responder.respond_with_error(invalid_params("verbosity requires a value ID"));
         };
-        if !is_supported_config_value_id(&selected_value) {
+        if !is_supported_verbosity(selected_value) {
             return responder.respond_with_error(invalid_params(format!(
                 "unsupported verbosity value `{selected_value}`; supported values: brief, normal, verbose",
             )));
@@ -466,14 +497,10 @@ impl Testy {
 
         let config_options = {
             let mut state = self.lock_state();
-            let Some(session) = state
-                .sessions
-                .get_mut(&request.session_id)
-                .filter(|session| !session.closed)
-            else {
+            let Some(session) = state.active_session_mut(&request.session_id) else {
                 return responder.respond_with_error(session_not_found(&request.session_id));
             };
-            session.current_config_value = selected_value;
+            session.verbosity = selected_value.clone();
             session.config_options()
         };
         responder.respond(SetSessionConfigOptionResponse::new(config_options))
@@ -1490,34 +1517,49 @@ impl Default for Testy {
 }
 
 impl SessionData {
-    fn new(
-        cwd: PathBuf,
-        additional_directories: Vec<PathBuf>,
-        mcp_servers: Vec<McpServer>,
-    ) -> Self {
+    fn new(cwd: PathBuf) -> Self {
         Self {
             cwd,
-            additional_directories,
-            mcp_servers,
+            additional_directories: Vec::new(),
+            mcp_servers: Vec::new(),
             current_mode_id: SessionModeId::new("chat"),
-            current_config_value: SessionConfigValueId::new("normal"),
+            verbosity: SessionConfigValueId::new("normal"),
             title: "Testy session".to_string(),
             updated_at: "2026-01-01T00:00:00Z".to_string(),
             cancelled: false,
             pending_cancel_status: false,
-            closed: false,
+            lifecycle: SessionLifecycle::Active,
             active_prompts: 0,
         }
     }
 
-    fn modes(&self) -> SessionModeState {
-        SessionModeState::new(
+    fn ensure_restorable(
+        &self,
+        id: &SessionId,
+        cwd: &Path,
+    ) -> Result<(), agent_client_protocol::Error> {
+        if self.lifecycle == SessionLifecycle::Deleting {
+            return Err(session_not_found(id));
+        }
+        if self.cwd != cwd {
+            return Err(invalid_params(format!(
+                "session `{id}` has a different working directory"
+            )));
+        }
+        Ok(())
+    }
+
+    fn options(&self) -> SessionOptionsResponse {
+        let modes = SessionModeState::new(
             self.current_mode_id.clone(),
             vec![
                 SessionMode::new("chat", "Chat").description("Default deterministic chat mode"),
                 SessionMode::new("plan", "Plan").description("Planning-focused test mode"),
             ],
-        )
+        );
+        SessionOptionsResponse::new()
+            .modes(modes)
+            .config_options(self.config_options())
     }
 
     fn config_options(&self) -> Vec<SessionConfigOption> {
@@ -1525,7 +1567,7 @@ impl SessionData {
             SessionConfigOption::select(
                 "verbosity",
                 "Verbosity",
-                self.current_config_value.clone(),
+                self.verbosity.clone(),
                 vec![
                     SessionConfigSelectOption::new("brief", "Brief"),
                     SessionConfigSelectOption::new("normal", "Normal"),
@@ -1649,9 +1691,6 @@ fn send_session_update(
 
 /// The `file:` URI of a scenario path under the session `cwd`, percent-encoded
 /// and with its drive letter on Windows.
-///
-/// ACP requires an absolute `cwd`. A client that sends a relative one still
-/// gets a URI, not a failed scenario.
 fn file_uri(path: &Path) -> String {
     url::Url::from_file_path(path)
         .map_or_else(|()| format!("file://{}", path.display()), String::from)
@@ -1666,6 +1705,20 @@ fn session_not_found(session_id: &SessionId) -> agent_client_protocol::Error {
     agent_client_protocol::v1::schema::Error::session_not_found(session_id.clone()).into()
 }
 
+fn validate_workspace_paths(
+    cwd: &Path,
+    additional_directories: &[PathBuf],
+) -> Result<(), agent_client_protocol::Error> {
+    if !cwd.is_absolute()
+        || additional_directories
+            .iter()
+            .any(|path| !path.is_absolute())
+    {
+        return Err(invalid_params("workspace paths must be absolute"));
+    }
+    Ok(())
+}
+
 fn is_supported_mode_id(mode_id: &SessionModeId) -> bool {
     matches!(mode_id.0.as_ref(), "chat" | "plan")
 }
@@ -1674,30 +1727,8 @@ fn is_supported_config_id(config_id: &SessionConfigId) -> bool {
     config_id.0.as_ref() == "verbosity"
 }
 
-fn is_supported_config_value_id(config_value_id: &SessionConfigValueId) -> bool {
-    matches!(config_value_id.0.as_ref(), "brief" | "normal" | "verbose")
-}
-
-fn config_value_id_from_request(
-    request: &SetSessionConfigOptionRequest,
-) -> Result<SessionConfigValueId, agent_client_protocol::Error> {
-    let value = serde_json::to_value(&request.value)
-        .map_err(agent_client_protocol::Error::into_internal_error)?;
-    match value {
-        serde_json::Value::String(value) => Ok(SessionConfigValueId::new(value)),
-        serde_json::Value::Object(object) => match object.get("value") {
-            Some(serde_json::Value::String(value)) => Ok(SessionConfigValueId::new(value.clone())),
-            Some(serde_json::Value::Bool(value)) => {
-                Ok(SessionConfigValueId::new(value.to_string()))
-            }
-            _ => Err(invalid_params(
-                "session config value must include a string value",
-            )),
-        },
-        _ => Err(invalid_params(
-            "session config value must be a string or object",
-        )),
-    }
+fn is_supported_verbosity(value: &SessionConfigValueId) -> bool {
+    matches!(value.0.as_ref(), "brief" | "normal" | "verbose")
 }
 
 fn stop_reason_message_id_prefix(stop_reason: StopReason) -> &'static str {
@@ -1749,17 +1780,28 @@ impl ConnectTo<Client> for Testy {
             .on_receive_request(
                 {
                     let agent = self.clone();
+                    async move |request: SessionOptionsRequest, responder, _cx| {
+                        responder.respond_with_result(agent.session_options(request))
+                    }
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                {
+                    let agent = self.clone();
                     async move |request: NewSessionRequest, responder, _cx| {
-                        let (session_id, session) = agent.create_session(
+                        let result = agent.open_session(
+                            None,
                             request.cwd,
                             request.additional_directories,
                             request.mcp_servers,
+                            &request.config_options,
                         );
-                        responder.respond(
+                        responder.respond_with_result(result.map(|(session_id, options)| {
                             NewSessionResponse::new(session_id)
-                                .modes(session.modes())
-                                .config_options(session.config_options()),
-                        )
+                                .modes(options.modes)
+                                .config_options(options.config_options)
+                        }))
                     }
                 },
                 agent_client_protocol::on_receive_request!(),
@@ -1768,17 +1810,18 @@ impl ConnectTo<Client> for Testy {
                 {
                     let agent = self.clone();
                     async move |request: LoadSessionRequest, responder, _cx| {
-                        let session = agent.upsert_session(
-                            request.session_id,
+                        let result = agent.open_session(
+                            Some(request.session_id),
                             request.cwd,
                             request.additional_directories,
                             request.mcp_servers,
+                            &request.config_options,
                         );
-                        responder.respond(
+                        responder.respond_with_result(result.map(|(_, options)| {
                             LoadSessionResponse::new()
-                                .modes(session.modes())
-                                .config_options(session.config_options()),
-                        )
+                                .modes(options.modes)
+                                .config_options(options.config_options)
+                        }))
                     }
                 },
                 agent_client_protocol::on_receive_request!(),
@@ -1787,17 +1830,18 @@ impl ConnectTo<Client> for Testy {
                 {
                     let agent = self.clone();
                     async move |request: ResumeSessionRequest, responder, _cx| {
-                        let session = agent.upsert_session(
-                            request.session_id,
+                        let result = agent.open_session(
+                            Some(request.session_id),
                             request.cwd,
                             request.additional_directories,
                             request.mcp_servers,
+                            &request.config_options,
                         );
-                        responder.respond(
+                        responder.respond_with_result(result.map(|(_, options)| {
                             ResumeSessionResponse::new()
-                                .modes(session.modes())
-                                .config_options(session.config_options()),
-                        )
+                                .modes(options.modes)
+                                .config_options(options.config_options)
+                        }))
                     }
                 },
                 agent_client_protocol::on_receive_request!(),
@@ -1938,7 +1982,9 @@ mod tests {
     #[test]
     fn cancellation_stays_set_until_all_active_prompts_finish() {
         let testy = Testy::new();
-        let (session_id, _) = testy.create_session(PathBuf::from("/tmp"), vec![], vec![]);
+        let (session_id, _) = testy
+            .open_session(None, PathBuf::from("/tmp"), vec![], vec![], &[])
+            .unwrap();
 
         testy.begin_prompt(&session_id).unwrap();
         testy.begin_prompt(&session_id).unwrap();

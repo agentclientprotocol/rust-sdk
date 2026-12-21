@@ -29,7 +29,6 @@ fn assert_response_round_trips<R: JsonRpcResponse>(method: &str, result: &Value)
 }
 
 /// Parsing `params` as `method` into `E` fails with `-32602`.
-#[cfg(feature = "unstable_session_options")]
 fn assert_invalid_params<E: JsonRpcMessage>(method: &str, params: &Value) {
     let error = E::parse_message(method, params)
         .err()
@@ -37,7 +36,6 @@ fn assert_invalid_params<E: JsonRpcMessage>(method: &str, params: &Value) {
     assert_eq!(i32::from(error.code), -32602, "{method} error code");
 }
 
-#[cfg(feature = "unstable_session_options")]
 #[test]
 fn v1_session_options_round_trips() {
     let params = json!({ "cwd": "/work", "sessionId": "sess_1" });
@@ -58,7 +56,6 @@ fn v1_session_options_round_trips() {
     assert_response_round_trips::<v1::AgentResponse>("session/options", &json!({}));
 }
 
-#[cfg(feature = "unstable_session_options")]
 #[test]
 fn v1_session_setup_requests_carry_initial_config_options() {
     let config_options = json!([
@@ -114,11 +111,8 @@ mod v2_methods {
     use agent_client_protocol::v2::schema as v2;
     use serde_json::json;
 
-    use super::assert_response_round_trips;
-    #[cfg(feature = "unstable_session_options")]
-    use super::{assert_invalid_params, assert_message_round_trips};
+    use super::{assert_invalid_params, assert_message_round_trips, assert_response_round_trips};
 
-    #[cfg(feature = "unstable_session_options")]
     #[test]
     fn v2_session_options_round_trips() {
         let params = json!({ "cwd": "/work", "sessionId": "sess_1" });
@@ -140,7 +134,6 @@ mod v2_methods {
         assert_response_round_trips::<v2::AgentResponse>("session/options", &json!({}));
     }
 
-    #[cfg(feature = "unstable_session_options")]
     #[test]
     fn v2_session_setup_requests_carry_initial_config_options() {
         for (method, mut params) in [

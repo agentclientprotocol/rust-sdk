@@ -51,7 +51,6 @@ stdio = ["dep:blocking"]
 # Enable these to get support for the corresponding unstable ACP surfaces.
 unstable = [
     "unstable_agent_skills",
-    "unstable_end_turn_token_usage",
     "unstable_llm_providers",
     "unstable_mcp_over_acp",
     "unstable_prompt_suggestions",
@@ -59,12 +58,11 @@ unstable = [
     "unstable_session_archive",
     "unstable_session_cursors",
     "unstable_session_fork",
-    "unstable_session_options",
     "unstable_session_rewind",
     "unstable_session_status",
+    "unstable_token_usage",
 ]
 unstable_agent_skills = ["agent-client-protocol-schema/unstable_agent_skills"]
-unstable_end_turn_token_usage = ["agent-client-protocol-schema/unstable_end_turn_token_usage"]
 unstable_llm_providers = ["agent-client-protocol-schema/unstable_llm_providers"]
 unstable_mcp_over_acp = ["agent-client-protocol-schema/unstable_mcp_over_acp"]
 unstable_prompt_suggestions = ["agent-client-protocol-schema/unstable_prompt_suggestions"]
@@ -72,14 +70,13 @@ unstable_quota = ["agent-client-protocol-schema/unstable_quota"]
 unstable_session_archive = ["agent-client-protocol-schema/unstable_session_archive"]
 unstable_session_cursors = ["agent-client-protocol-schema/unstable_session_cursors"]
 unstable_session_fork = ["agent-client-protocol-schema/unstable_session_fork"]
-unstable_session_options = ["agent-client-protocol-schema/unstable_session_options"]
-# `session/rewind` takes a session cursor, so this also turns on
-# `unstable_session_cursors`, as the schema crate's feature does.
+# Rewind requires the separately enabled v2 module and a session cursor.
 unstable_session_rewind = [
     "unstable_session_cursors",
     "agent-client-protocol-schema/unstable_session_rewind",
 ]
 unstable_session_status = ["agent-client-protocol-schema/unstable_session_status"]
+unstable_token_usage = ["agent-client-protocol-schema/unstable_token_usage"]
 # The schema's `uuid` feature adds `v2::schema::IdempotencyKey::generate`. This
 # crate already depends on `uuid` for request IDs, so it costs nothing extra.
 unstable_protocol_v2 = [

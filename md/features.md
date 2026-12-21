@@ -171,16 +171,11 @@ Schema 1.15 adds `unstable_auth_status` (`auth/status` and the
 variants when the feature is enabled. Draft v2 also gains `tool_call/cancel`
 and `terminal/cancel` with `unstable_protocol_v2`.
 
-Schema 1.17 adds `unstable_session_options`, which is also included in
-`unstable`. It exposes `session/options`, the `sessionCapabilities.options`
-(v1) and `session.options` (v2) capability, and `configOptions` on
-`session/new`, `session/load` (v1) and `session/resume`. Send initial values
-on the complete lifecycle request through `build_session_from`,
-`load_session_from` (v1), or `resume_session_from`, and only when the agent
-advertises the capability. A malformed `configOptions` entry fails the request
-with `-32602`. The agent ignores an entry whose `configId` is unknown or whose
-value is not allowed, so compare the `configOptions` in the response with what
-you sent. Schema 1.17 also adds the `session` tool call content variant
+Schema 1.17 introduced `session/options` and initial `configOptions` on
+`session/new`, `session/load` (v1) and `session/resume`. These became
+[stable in schema 1.26](./protocol-v2.md#previewing-and-setting-options).
+
+Schema 1.17 also adds the `session` tool call content variant
 (`ToolCallContent::Session`), which needed `unstable_subagents` in v1 until
 schema 1.20, and `description` on `AuthAccount`, which needed
 `unstable_auth_status` until schema 1.23.
@@ -199,10 +194,12 @@ Schema 1.18 adds three features, each also included in `unstable`:
 - `unstable_speed_config_category` added `SessionConfigOptionCategory::Speed`
   (`speed`). It is stable since schema 1.23, and the feature is removed.
 
-Schema 1.18 also adds `configOptions` on `session/fork`, which needs both
-`unstable_session_fork` and `unstable_session_options`. In draft v2, send it
-through `fork_session_from`. The `file` plan type is removed: `PlanFile` and
-`PlanUpdateContent::file` no longer exist. Name the file that holds a markdown
+Schema 1.18 also added `configOptions` to `session/fork`. Since schema 1.26,
+this requires only `unstable_session_fork` in the selected protocol version.
+In v2, use `fork_session_from` to pass the request.
+
+Schema 1.18 removed the `file` plan type, `PlanFile` and
+`PlanUpdateContent::file`. Name the file that holds a markdown
 plan with `PlanMarkdown::path` instead. See
 [Schema 1.18](./protocol-v2.md#schema-118) for the draft v2 changes.
 
@@ -260,15 +257,22 @@ codes is new: `-32004` (Overloaded), which is `ErrorCode::OVERLOADED` and
 patch fields, and `UsageUpdate::new` takes no arguments. See
 [Schema 1.24](./protocol-v2.md#schema-124).
 
-Schema 1.25 adds `unstable_session_rewind`, which is also included in
-`unstable` and turns on `unstable_session_cursors`. It exposes `session/rewind`,
-the `session_rewound` session update, the `rewind` capability on session
-cursors, and the client's `session.rewind` capability in v1 and draft v2. In
-draft v2, `v2::ActiveSession::rewind` sends the request for a session. A client
-rewinds only to a cursor that advertises `capabilities.rewind`, and an agent
-sends `session_rewound` only to a client that advertises `session.rewind`.
-Under `unstable_quota`, a quota pool can carry a `url`. See
-[Schema 1.25](./protocol-v2.md#schema-125).
+Schema 1.25 introduced session rewind. Under `unstable_quota`, a quota pool
+can carry a `url`. See [Schema 1.25](./protocol-v2.md#schema-125).
+
+When upgrading to schema 1.26, update the features you enable for
+`agent-client-protocol` in `Cargo.toml`.
+
+| Feature | What to change |
+| --- | --- |
+| [Session options](./protocol-v2.md#previewing-and-setting-options) | Remove `unstable_session_options`. Both versions support previews and initial values when the Agent advertises the capability. |
+| [Token counts](./protocol-v2.md#token-counts) | Replace `unstable_end_turn_token_usage` with `unstable_token_usage`. Read counts from session updates. |
+| [Session rewind](./protocol-v2.md#session-rewind) | Enable `unstable_protocol_v2` and `unstable_session_rewind`. Rewind is now available only in v2. |
+
+`unstable` includes token usage and rewind. Enable `unstable_protocol_v2`
+separately for v2. The rewind feature enables `unstable_session_cursors`.
+For cursor-based forks alone, enable `unstable_session_cursors` and
+`unstable_session_fork`.
 
 The schema's `unstable_proxy_chains` feature is not an SDK feature: the SDK
 always enables it, because the `Proxy` and `Conductor` roles and the conductor

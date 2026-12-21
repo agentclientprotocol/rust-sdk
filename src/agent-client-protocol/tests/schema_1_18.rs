@@ -174,10 +174,7 @@ fn v1_speed_config_option_category_round_trips() {
     );
 }
 
-#[cfg(all(
-    feature = "unstable_session_fork",
-    feature = "unstable_session_options"
-))]
+#[cfg(feature = "unstable_session_fork")]
 #[test]
 fn v1_session_fork_carries_initial_config_options() {
     let mut params = json!({
@@ -542,10 +539,7 @@ mod v2_methods {
         }));
     }
 
-    #[cfg(all(
-        feature = "unstable_session_fork",
-        feature = "unstable_session_options"
-    ))]
+    #[cfg(feature = "unstable_session_fork")]
     #[test]
     fn v2_session_fork_carries_initial_config_options() {
         let mut params = json!({

@@ -293,7 +293,7 @@ async fn test_trace_client_mcp_server() -> Result<(), agent_client_protocol::Err
 
                     // Build session with client-hosted MCP server
                     let result = cx
-                        .build_session(".")
+                        .build_session("/tmp")
                         .with_mcp_server(make_echo_mcp_server::<Client>(&call_count))?
                         .block_task()
                         .run_until(async |SessionSetup { mut session, .. }| {
@@ -411,6 +411,7 @@ async fn test_trace_client_mcp_server() -> Result<(), agent_client_protocol::Err
                                 "list": Object {},
                                 "delete": Object {},
                                 "additionalDirectories": Object {},
+                                "options": Object {},
                                 "resume": Object {},
                                 "close": Object {},
                             },
@@ -454,6 +455,7 @@ async fn test_trace_client_mcp_server() -> Result<(), agent_client_protocol::Err
                                 "list": Object {},
                                 "delete": Object {},
                                 "additionalDirectories": Object {},
+                                "options": Object {},
                                 "resume": Object {},
                                 "close": Object {},
                             },
@@ -481,7 +483,7 @@ async fn test_trace_client_mcp_server() -> Result<(), agent_client_protocol::Err
                     method: "session/new",
                     session: None,
                     params: Object {
-                        "cwd": String("."),
+                        "cwd": String("/tmp"),
                         "mcpServers": Array [
                             Object {
                                 "type": String("acp"),
@@ -502,7 +504,7 @@ async fn test_trace_client_mcp_server() -> Result<(), agent_client_protocol::Err
                     method: "session/new",
                     session: None,
                     params: Object {
-                        "cwd": String("."),
+                        "cwd": String("/tmp"),
                         "mcpServers": Array [
                             Object {
                                 "type": String("http"),

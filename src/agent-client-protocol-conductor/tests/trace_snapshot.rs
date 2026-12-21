@@ -1,7 +1,4 @@
-//! Snapshot test for trace events from a real yopo interaction.
-//!
-//! This test runs yopo -> conductor (with `arrow_proxy` -> `test_agent`) and
-//! captures trace events to a channel for `expect_test` snapshot verification.
+//! Captures the conductor's trace when YOPO prompts Testy through `arrow_proxy`.
 //!
 //! Run `just prep-tests` before running this test.
 
@@ -17,11 +14,7 @@ use std::collections::HashMap;
 use tokio::io::duplex;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
-/// Normalize events for stable snapshot testing.
-///
-/// - Strips timestamps (set to 0.0)
-/// - Replaces UUIDs with sequential IDs (id:0, id:1, etc.)
-/// - Replaces session IDs with "session:0", etc.
+/// Replaces timestamps, IDs and the working directory with stable values.
 struct EventNormalizer {
     id_map: HashMap<String, String>,
     next_id: usize,
@@ -70,23 +63,27 @@ impl EventNormalizer {
             .clone()
     }
 
-    /// Recursively normalize session IDs in JSON values.
+    /// Normalize session IDs and YOPO's working directory in JSON values.
     fn normalize_json(&mut self, value: serde_json::Value) -> serde_json::Value {
         match value {
             serde_json::Value::Object(map) => {
                 let mut normalized: serde_json::Map<String, serde_json::Value> = map
                     .into_iter()
-                    .map(|(k, v)| {
-                        let v = if k == "sessionId" {
-                            if let serde_json::Value::String(s) = &v {
-                                serde_json::Value::String(self.normalize_session_id(s))
-                            } else {
-                                self.normalize_json(v)
+                    .map(|(key, value)| {
+                        let value = match (key.as_str(), value) {
+                            ("cwd", cwd) => {
+                                assert_eq!(
+                                    cwd,
+                                    serde_json::json!(std::env::current_dir().unwrap())
+                                );
+                                serde_json::json!("/workspace")
                             }
-                        } else {
-                            self.normalize_json(v)
+                            ("sessionId", serde_json::Value::String(id)) => {
+                                serde_json::Value::String(self.normalize_session_id(&id))
+                            }
+                            (_, value) => self.normalize_json(value),
                         };
-                        (k, v)
+                        (key, value)
                     })
                     .collect();
                 if matches!(
@@ -140,11 +137,8 @@ async fn test_trace_snapshot() -> Result<(), agent_client_protocol::Error> {
     // Create channel for collecting trace events
     let (tx, rx) = mpsc::unbounded();
 
-    // Create the component chain: arrow_proxy -> eliza
-    // Uses pre-built binaries to avoid cargo run races during `cargo test --all`
-    let arrow_proxy_agent =
-        AcpAgent::from_args([arrow_proxy_example().to_string_lossy().to_string()])?;
-    let eliza_agent = testy();
+    let arrow_proxy = AcpAgent::from_args([arrow_proxy_example().to_string_lossy().to_string()])?;
+    let chain = ProxiesAndAgent::new(testy()).proxy(arrow_proxy);
 
     // Create duplex streams for editor <-> conductor communication
     let (editor_write, conductor_read) = duplex(8192);
@@ -152,16 +146,13 @@ async fn test_trace_snapshot() -> Result<(), agent_client_protocol::Error> {
 
     // Spawn the conductor with tracing to the channel
     let conductor_handle = tokio::spawn(async move {
-        ConductorImpl::new_agent(
-            "conductor".to_string(),
-            ProxiesAndAgent::new(eliza_agent).proxy(arrow_proxy_agent),
-        )
-        .trace_to(tx)
-        .run(agent_client_protocol::ByteStreams::new(
-            conductor_write.compat_write(),
-            conductor_read.compat(),
-        ))
-        .await
+        ConductorImpl::new_agent("conductor".to_string(), chain)
+            .trace_to(tx)
+            .run(agent_client_protocol::ByteStreams::new(
+                conductor_write.compat_write(),
+                conductor_read.compat(),
+            ))
+            .await
     });
 
     // Run a simple prompt through the conductor
@@ -256,6 +247,7 @@ async fn test_trace_snapshot() -> Result<(), agent_client_protocol::Error> {
                                 "list": Object {},
                                 "delete": Object {},
                                 "additionalDirectories": Object {},
+                                "options": Object {},
                                 "resume": Object {},
                                 "close": Object {},
                             },
@@ -299,6 +291,7 @@ async fn test_trace_snapshot() -> Result<(), agent_client_protocol::Error> {
                                 "list": Object {},
                                 "delete": Object {},
                                 "additionalDirectories": Object {},
+                                "options": Object {},
                                 "resume": Object {},
                                 "close": Object {},
                             },
@@ -326,7 +319,7 @@ async fn test_trace_snapshot() -> Result<(), agent_client_protocol::Error> {
                     method: "session/new",
                     session: None,
                     params: Object {
-                        "cwd": String("."),
+                        "cwd": String("/workspace"),
                         "mcpServers": Array [],
                     },
                 },
@@ -341,7 +334,7 @@ async fn test_trace_snapshot() -> Result<(), agent_client_protocol::Error> {
                     method: "session/new",
                     session: None,
                     params: Object {
-                        "cwd": String("."),
+                        "cwd": String("/workspace"),
                         "mcpServers": Array [],
                     },
                 },

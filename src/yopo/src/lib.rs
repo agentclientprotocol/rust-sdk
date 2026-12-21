@@ -11,7 +11,6 @@ use agent_client_protocol::v1::schema::{
     StopReason, TextContent,
 };
 use agent_client_protocol::{Agent, Client, ConnectTo, Dispatch, Handled, UntypedMessage, V1};
-use std::path::PathBuf;
 
 /// Converts a `ContentBlock` to its string representation.
 ///
@@ -51,34 +50,29 @@ pub fn content_block_to_string(block: &ContentBlock) -> String {
     }
 }
 
-/// Runs a single prompt against a component with a callback for each content block.
+/// Sends one prompt to a v1 Agent and calls `callback` for each message chunk.
 ///
-/// This function:
-/// - Spawns the component
-/// - Initializes the agent
-/// - Creates a new session
-/// - Sends the prompt
-/// - Auto-approves all permission requests
-/// - Calls the callback with each `ContentBlock` from agent messages
-/// - Returns when the prompt completes
+/// YOPO starts a session in the current working directory. It waits for the
+/// callback to finish before reading the next update.
 ///
-/// The callback receives each `ContentBlock` as it arrives and can process it
-/// asynchronously (e.g., print it, accumulate it, etc.).
+/// Use only with a trusted Agent. For each permission request, YOPO selects
+/// the first `allow_once` or `allow_always` option. If neither is available,
+/// it responds with `cancelled`.
 ///
 /// # Errors
 ///
-/// Propagates connection, initialization, session setup, and prompt errors,
-/// including failures reading session updates or responding to permission requests.
+/// Returns an error if YOPO cannot read the current directory, connect to
+/// the Agent, initialize the connection, start the session or run the prompt.
+/// Errors while reading updates or answering permission requests also propagate.
 ///
 /// # Example
 ///
-/// ```ignore
-/// use yopo::{prompt_with_callback, content_block_to_string};
+/// ```no_run
 /// use agent_client_protocol::AcpAgent;
-/// use std::str::FromStr;
+/// use yopo::{content_block_to_string, prompt_with_callback};
 ///
-/// # async fn example() -> Result<(), agent_client_protocol::Error> {
-/// let agent = AcpAgent::from_str("python agent.py")?;
+/// # async fn example() -> agent_client_protocol::Result<()> {
+/// let agent: AcpAgent = "python agent.py".parse()?;
 /// prompt_with_callback(agent, "What is 2+2?", async |block| {
 ///     print!("{}", content_block_to_string(&block));
 /// }).await?;
@@ -116,7 +110,7 @@ pub async fn prompt_with_callback(
                     .await?;
 
                 let mut session = cx
-                    .build_session(PathBuf::from("."))
+                    .build_session_cwd()?
                     .block_task()
                     .start_session()
                     .await?
@@ -144,8 +138,6 @@ pub async fn prompt_with_callback(
                                 })
                                 .await
                                 .if_request(async |request: RequestPermissionRequest, responder| {
-                                    // Auto-approve all permission requests by selecting the first option
-                                    // that looks "allow-ish"
                                     let outcome = request
                                         .options
                                         .iter()
@@ -209,35 +201,25 @@ pub async fn prompt_with_callback(
     Ok(())
 }
 
-/// Runs a single prompt against a component and returns the accumulated text response.
+/// Sends one prompt and returns the Agent's response as a string.
 ///
-/// This function:
-/// - Spawns the component
-/// - Initializes the agent
-/// - Creates a new session
-/// - Sends the prompt
-/// - Auto-approves all permission requests
-/// - Accumulates all content from agent messages using [`content_block_to_string`]
-/// - Returns the complete response as a String
-///
-/// This is a convenience wrapper around [`prompt_with_callback`] that accumulates
-/// all content blocks into a single string.
+/// Calls [`prompt_with_callback`] in the current working directory and joins
+/// the chunks using [`content_block_to_string`]. Use only with a trusted Agent
+/// because YOPO grants permissions automatically when an allow option exists.
 ///
 /// # Errors
 ///
-/// Returns the same connection, session, and prompt errors as [`prompt_with_callback`].
+/// Returns the same errors as [`prompt_with_callback`].
 ///
 /// # Example
 ///
-/// ```ignore
-/// use yopo::prompt;
+/// ```no_run
 /// use agent_client_protocol::AcpAgent;
-/// use std::str::FromStr;
 ///
-/// # async fn example() -> Result<(), agent_client_protocol::Error> {
-/// let agent = AcpAgent::from_str("python agent.py")?;
-/// let response = prompt(agent, "What is 2+2?").await?;
-/// assert!(response.contains("4"));
+/// # async fn example() -> agent_client_protocol::Result<()> {
+/// let agent: AcpAgent = "python agent.py".parse()?;
+/// let response = yopo::prompt(agent, "What is 2+2?").await?;
+/// println!("{response}");
 /// # Ok(())
 /// # }
 /// ```
