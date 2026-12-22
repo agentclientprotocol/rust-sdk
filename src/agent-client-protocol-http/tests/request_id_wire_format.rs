@@ -137,6 +137,11 @@ async fn round_trip(client: HttpClient) {
         peer.request(r#""init""#, "initialize").await,
         r#"{"jsonrpc":"2.0","id":"init","result":{"protocolVersion":1}}"#
     );
+    // A repeated `initialize` goes to the same connection.
+    assert_eq!(
+        peer.request(r#""init-again""#, "initialize").await,
+        r#"{"jsonrpc":"2.0","id":"init-again","result":{"protocolVersion":1}}"#
+    );
 
     for &id in IDS {
         assert_eq!(

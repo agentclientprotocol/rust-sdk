@@ -2,8 +2,8 @@
 
 `agent-client-protocol-http` exposes ACP agents over one `/acp` endpoint.
 
-- `POST /acp` with `initialize` creates a connection and returns `Acp-Connection-Id`.
-- Later `POST /acp` requests include `Acp-Connection-Id`; session-scoped requests also include `Acp-Session-Id` or `params.sessionId`.
+- `POST /acp` with `initialize` and no `Acp-Connection-Id` creates a connection and returns its `Acp-Connection-Id`.
+- Later `POST /acp` requests carry that `Acp-Connection-Id`, and so does a repeated `initialize`. Session-scoped requests also carry `Acp-Session-Id` or `params.sessionId`.
 - `GET /acp` with `Accept: text/event-stream` streams agent messages over SSE. Use a connection-level stream for connection-scoped messages and per-session streams for session-scoped messages.
 - `GET /acp` with a WebSocket upgrade carries JSON-RPC text messages in both directions.
 - `DELETE /acp` tears down the connection.

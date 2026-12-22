@@ -75,7 +75,11 @@ pub(crate) async fn handle_post(
         return response;
     }
 
-    if let Some(initialize_id) = initial_initialize_request(&frame).cloned() {
+    // An `initialize` with a connection ID is a repeat, so it goes to that
+    // connection's agent like any other request.
+    if connection_id.is_none()
+        && let Some(initialize_id) = initial_initialize_request(&frame).cloned()
+    {
         let (connection_id, connection) = registry.create_connection().await;
         let initialize_cleanup =
             InitializeCleanup::new(registry.clone(), connection_id.clone(), connection.clone());
