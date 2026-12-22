@@ -182,12 +182,6 @@ impl Testy {
             .sessions
             .get_mut(&request.session_id)
             .ok_or_else(|| session_not_found(&request.session_id))?;
-        if session.foreground_work {
-            return Err(invalid_params(format!(
-                "session `{}` still has foreground work",
-                request.session_id
-            )));
-        }
         if session.cwd != request.cwd {
             return Err(invalid_params(format!(
                 "session `{}` has a different working directory",
@@ -203,7 +197,6 @@ impl Testy {
             }
         };
         session.active = true;
-        session.cancelled = false;
         Ok(replay)
     }
 
@@ -714,6 +707,8 @@ impl ConnectTo<Client> for Testy {
                     async move |request: acp::ResumeSessionRequest,
                                 responder: Responder<acp::ResumeSessionResponse>,
                                 connection: ConnectionTo<Client>| {
+                        // This handler never awaits, so foreground work sends
+                        // no update between the replay and the response.
                         let replay = match agent.resume_session(&request) {
                             Ok(replay) => replay,
                             Err(error) => return responder.respond_with_error(error),
@@ -742,14 +737,15 @@ impl ConnectTo<Client> for Testy {
                                     .updated_at(SESSION_UPDATED_AT),
                             ),
                         )?;
-                        // Testy only resumes sessions without foreground work.
-                        // This is a live snapshot, not replayed turn completion.
+                        let state = if agent.has_foreground_work(&request.session_id) {
+                            acp::StateUpdate::Running(acp::RunningStateUpdate::new())
+                        } else {
+                            acp::StateUpdate::Idle(acp::IdleStateUpdate::new())
+                        };
                         send_update(
                             &connection,
                             &request.session_id,
-                            acp::SessionUpdate::StateUpdate(acp::StateUpdate::Idle(
-                                acp::IdleStateUpdate::new(),
-                            )),
+                            acp::SessionUpdate::StateUpdate(state),
                         )?;
                         responder.respond(acp::ResumeSessionResponse::new())
                     }

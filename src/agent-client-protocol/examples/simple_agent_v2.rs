@@ -151,12 +151,6 @@ impl EchoAgent {
             .sessions
             .get_mut(&request.session_id)
             .ok_or_else(|| session_not_found(&request.session_id))?;
-        if session.foreground_work {
-            return Err(invalid_params(format!(
-                "session `{}` still has foreground work",
-                request.session_id
-            )));
-        }
         if session.cwd != request.cwd {
             return Err(invalid_params(format!(
                 "session `{}` has a different working directory",
@@ -170,7 +164,6 @@ impl EchoAgent {
             Some(_) => return Err(invalid_params("unsupported replay cursor")),
         };
         session.active = true;
-        session.cancelled = false;
         Ok(history)
     }
 
@@ -691,6 +684,8 @@ async fn main() -> Result<()> {
                 async move |request: schema::ResumeSessionRequest,
                             responder: Responder<schema::ResumeSessionResponse>,
                             connection: ConnectionTo<Client>| {
+                    // This handler never awaits, so foreground work sends no
+                    // update between the replay and the response.
                     let history = match agent.resume_session(&request) {
                         Ok(history) => history,
                         Err(error) => return responder.respond_with_error(error),
@@ -708,7 +703,6 @@ async fn main() -> Result<()> {
                             schema::SessionUpdate::ReplayComplete(schema::ReplayComplete::new()),
                         )?;
                     }
-                    // This example only resumes sessions without foreground work.
                     // Every successful resume synchronizes current state, with or
                     // without history replay, before its response.
                     send_update(
@@ -718,12 +712,15 @@ async fn main() -> Result<()> {
                             schema::SessionInfoUpdate::new().title(SESSION_TITLE),
                         ),
                     )?;
+                    let state = if agent.has_foreground_work(&request.session_id) {
+                        schema::StateUpdate::Running(schema::RunningStateUpdate::new())
+                    } else {
+                        schema::StateUpdate::Idle(schema::IdleStateUpdate::new())
+                    };
                     send_update(
                         &connection,
                         &request.session_id,
-                        schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
-                            schema::IdleStateUpdate::new(),
-                        )),
+                        schema::SessionUpdate::StateUpdate(state),
                     )?;
                     responder.respond(schema::ResumeSessionResponse::new())
                 }

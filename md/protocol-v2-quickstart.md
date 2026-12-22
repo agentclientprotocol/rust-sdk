@@ -100,13 +100,13 @@ message, answers a retry with that message's ID, and starts no second round of
 work. A client that may need to retry a prompt sends it with
 `ActiveSession::send_prompt_blocks_with_key`.
 
-The example keeps history in memory and supports replay from the start. It
-ends a requested replay with a `replay_complete` update, also when the history
-is empty. Every successful resume sends a current idle-state snapshot after
-any replay and before the response, even without replay. A production agent
-should replace this with durable session storage, synchronize its actual
-foreground state, define its supported replay cursors, and make resource
-cleanup and cancellation robust across process failure.
+The example keeps history in memory and supports replay from the start. It ends
+a requested replay with a `replay_complete` update, also when the history is
+empty. Before it responds to a successful resume, it reports whether the
+session is `running` or `idle`, with or without a replay. A production agent
+should replace this with durable session storage, define its supported replay
+cursors, and make resource cleanup and cancellation robust across process
+failure.
 
 For the connection APIs, proxy routing, and compatibility details surrounding
 these examples, continue with [Protocol V2](./protocol-v2.md).

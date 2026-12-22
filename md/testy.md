@@ -139,11 +139,14 @@ while work remains active, and `session/cancel` is confirmed by `idle` with the 
 reason. Testy also keeps simple message history and replays it before a `session/resume` response
 when the client requests replay from the start. It ends that replay with a
 `replay_complete` update, also when the history is empty, and sends none when
-replay was not requested. Every successful resume sends
-the current session info (`session_info_update` with the title) and a current
-idle-state snapshot after any replay and before responding, including when
-replay was not requested. Neither is a replayed historical change, and the
-snapshot is not another completed turn.
+replay was not requested.
+
+Before it responds to a successful resume, Testy sends the current session info
+(`session_info_update` with the title) and the current state, with or without a
+replay. The state is `running` if the session has foreground work, and that work
+continues. Otherwise the state is `idle` without a stop reason. Both updates
+describe the session as it is now. They are not part of the replay, and `idle`
+does not report another completed turn.
 
 Prompts may contain only the baseline `text` and `resource_link` content blocks; any other block
 is rejected with `-32602` before the turn begins. An empty `prompt` array is likewise rejected with
