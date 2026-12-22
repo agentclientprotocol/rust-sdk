@@ -1640,6 +1640,8 @@ For a client:
 
 With `unstable_quota`, an agent reports how much of its usage limits is used,
 in v1 and v2. See the [RFD](https://agentclientprotocol.com/rfds/quotas-and-limits).
+The [`quota`](https://github.com/agentclientprotocol/rust-sdk/blob/main/src/agent-client-protocol/examples/quota.rs)
+example shows an agent that reports its quota and a client that displays it.
 
 - `QuotaStatusRequest` and `QuotaStatusResponse` (`quota/status`), and
   `QuotaStatusUpdateNotification` (`quota/status_update`). Both carry a
