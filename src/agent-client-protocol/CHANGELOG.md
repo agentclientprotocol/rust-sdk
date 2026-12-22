@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [5.10.0](https://github.com/agentclientprotocol/rust-sdk/compare/v5.9.0...v5.10.0) - 2026-12-22
+
+### Added
+
+- *(acp)* adopt schema 1.26.0 with stable session options ([#561](https://github.com/agentclientprotocol/rust-sdk/pull/561))
+
+### Fixed
+
+- *(acp)* adopt schema 1.26.1 and resume v2 sessions with active work ([#566](https://github.com/agentclientprotocol/rust-sdk/pull/566))
+
+### Other
+
+- *(acp)* add a quota example ([#567](https://github.com/agentclientprotocol/rust-sdk/pull/567))
+
 ## [5.9.0](https://github.com/agentclientprotocol/rust-sdk/compare/v5.8.0...v5.9.0) - 2026-12-11
 
 ### Added

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.10.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-trace-viewer-v5.9.0...agent-client-protocol-trace-viewer-v5.10.0) - 2026-12-22
+
+### Other
+
+- update Cargo.lock dependencies
+
 ## [5.7.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-trace-viewer-v5.6.1...agent-client-protocol-trace-viewer-v5.7.0) - 2026-12-07
 
 ### Other

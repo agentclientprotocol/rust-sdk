@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.10.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-conductor-v5.9.0...agent-client-protocol-conductor-v5.10.0) - 2026-12-22
+
+### Added
+
+- *(acp)* adopt schema 1.26.0 with stable session options ([#561](https://github.com/agentclientprotocol/rust-sdk/pull/561))
+
 ## [5.9.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-conductor-v5.8.0...agent-client-protocol-conductor-v5.9.0) - 2026-12-11
 
 ### Other
