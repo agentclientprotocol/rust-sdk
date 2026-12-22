@@ -42,6 +42,32 @@ because you have not seen its tool call. The agent can report the call
 afterwards. See the
 [RFD](https://agentclientprotocol.com/rfds/mcp-over-acp#session-and-tool-call-attribution).
 
+### Sharing a server between sessions
+
+The SDK creates a new `serverId` each time you attach an `McpServer`. Where you
+attach the server decides which sessions share it:
+
+- `with_mcp_server` on a session builder attaches the server to that session
+  only.
+- `Proxy.v1().with_mcp_server` and `Proxy.v2().with_mcp_server` attach one
+  server to every session on the connection.
+
+Share a server only if it works the same way in every session. If its tools
+depend on the session, attach a separate server to each session, for two
+reasons:
+
+- Agents often send `server/discover` and `tools/list` during session setup,
+  without a `sessionId`. A separate server still knows which session these
+  requests are for.
+- Agents can cache the tool list for each `serverId`. Sessions that share a
+  server can then get the same list.
+
+A child session can inherit its parent's servers, and its requests then carry
+the same `serverId`. To limit what a child can do, check the `sessionId` of
+each `tools/call` request. Do not rely on the tool list for this, because the
+child might never request its own. See
+[Choosing a server ID](https://agentclientprotocol.com/rfds/mcp-over-acp#choosing-a-server-id).
+
 ### Rejecting a request for its session
 
 A server that needs the session of a request, or that refuses a session after

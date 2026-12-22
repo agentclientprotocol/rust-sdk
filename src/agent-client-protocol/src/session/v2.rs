@@ -249,6 +249,12 @@ where
     /// [`SessionOptionsRequest::session_id()`](v2::SessionOptionsRequest::session_id()).
     /// Use [`ForkSessionRequest::config_options()`](v2::ForkSessionRequest::config_options())
     /// to override those settings in the new session. The source stays unchanged.
+    ///
+    /// The new session starts with the source session's history up to the fork
+    /// point. With `unstable_session_cursors`, set `cursor_id` to choose that
+    /// point. The Agent forks at the position the cursor had when it was
+    /// announced, even if the source session has newer messages. Without a
+    /// cursor, the Agent chooses the fork point.
     #[cfg(feature = "unstable_session_fork")]
     pub fn fork_session_from(
         &self,
@@ -1024,15 +1030,18 @@ where
 
     /// Set a session configuration option.
     ///
+    /// You can call this while foreground work is active. The agent decides
+    /// whether the change applies to that work or only to later work.
+    ///
     /// Only send a `config_id` the agent advertised for this session, with a
     /// value from that option. The agent rejects an unknown `config_id` or an
     /// invalid value with `-32602` and leaves the configuration unchanged.
     /// The options of a child session are read-only, so do not call this for
     /// one.
     ///
-    /// The response contains the complete option set as of the response and
-    /// may report a different `currentValue` than requested; `currentValue`
-    /// is always the value the agent is using. Apply responses and
+    /// The response contains every option with the value the agent is using
+    /// when it responds. A `currentValue` can differ from the value you
+    /// requested. Apply responses and
     /// `config_option_update` notifications in the order received, each
     /// replacing the whole list. A duplicate `config_option_update`
     /// notification for the same change may arrive before the response. The

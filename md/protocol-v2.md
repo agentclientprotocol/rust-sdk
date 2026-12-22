@@ -786,8 +786,8 @@ Foreground states are aggregate snapshots, not per-prompt events:
   and its `replay_complete`, and before its response, even without a replay
   cursor. Do not replay historical states as live activity or reset state to
   idle on the response.
-  Testy and the echo example only resume sessions without foreground work, so
-  their snapshot is idle without a new stop reason.
+  Testy and the echo example report `running` if the resumed session has
+  foreground work. Otherwise they report `idle` without a stop reason.
 - A resume must also return the session's current `configOptions` and
   available commands in its response when it has any, because the response
   replaces the client's lists. It should send current session info through
@@ -1096,7 +1096,8 @@ Other agent rules:
   `speed` option, `true` is the faster setting.
 - `content` on `tool_call_update` replaces the whole array, so send the
   `session` references again when you send new content. Add a reference only
-  for a handle you can resolve to a known session.
+  for a handle you can resolve to a known session. A replayed tool call can
+  keep the ID of a session that is no longer available.
 - Omit `senderSessionId` on a session-directed message when you have no
   evidence of who sent it. Do not assume the parent.
 - Report `unknown` on an actual loss of observability, not after silence.
@@ -1275,17 +1276,21 @@ Client projections should also follow these rules:
   retry. Schema 1.20 changed what a client does next: see
   [Schema 1.20](#schema-120).
 - Without a key, or with a key the agent has forgotten, a `session/prompt`
-  sent again can insert a second user message. `auth/login`, `auth/logout`, `session/resume`,
-  `session/set_config_option`, `session/options`, `session/list`, `session/close`,
-  `session/delete`, `tool_call/cancel`, and `terminal/cancel` can be sent
-  again as they are. A second `session/new` creates a second session. Do not
-  send `session/cancel` again later: a later copy can cancel newer foreground
-  work or a newly held prompt. Retry `session/set_config_option` before you send
-  further changes, because a retry sent after a later change to the same
-  option overwrites it. Treat `-32002` from `session/delete` as a successful
-  delete. A `tool_call/cancel` or `terminal/cancel` retry gets `-32602` once
-  the tool call is final or the terminal has exited. See
-  [Retrying requests](https://agentclientprotocol.com/protocol/v2/overview#retrying-requests).
+  sent again can insert a second user message. A second `session/new` or
+  `session/fork` creates a second session. Except for `initialize`, you can
+  send any other request again with the same parameters. A retry can prompt
+  the user again, return a different result, or fail.
+  - Retry `session/set_config_option` or `session/set_title` before you change
+    the same value again. A late retry overwrites the newer value.
+  - Treat `-32002` from `session/close` or `session/delete` as success.
+    `v2::ActiveSession::close` does this for you.
+  - Retry `tool_call/cancel` or `terminal/cancel` only while the tool call or
+    terminal still advertises `capabilities.cancel`. The agent answers
+    `-32602` if the tool call or terminal has ended.
+  - Do not send a notification again, even after reconnecting. A second
+    `session/cancel` can cancel newer foreground work or a newly held prompt.
+
+  See [Retrying requests](https://agentclientprotocol.com/protocol/v2/overview#retrying-requests).
 - When `$/cancel_request` arrives for a `session/request_permission` or
   `elicitation/create` request you have not answered, dismiss the prompt and
   answer with the `cancelled` outcome or the `cancel` action. Observe it with
@@ -1612,9 +1617,10 @@ For an agent that advertises `auth.status`:
 - Report `Authenticated` when the accounts you use by default are usable, even
   if others are not.
 - Send `auth/status_update` when the status changes, including after
-  `auth/login` and `auth/logout`, and only when it differs from the last status
-  you sent on the connection. Each notification is a complete snapshot for the
-  whole connection, not for one session.
+  `auth/login` and `auth/logout`. Skip it if your last `auth/status` response
+  or `auth/status_update` on the connection already reported the same status.
+  Each notification is a complete snapshot for the whole connection, not for
+  one session.
 - List the accounts and credentials you have configured in `accounts`, and mark
   the ones in use with `active`. Do not list accounts that need sign-in, and do
   not put secrets in any field.
@@ -1648,8 +1654,10 @@ in v1 and v2. See the [RFD](https://agentclientprotocol.com/rfds/quotas-and-limi
 For an agent that advertises `quota`:
 
 - Send `quota/status_update` only after advertising `quota`, when the quota
-  data changes. Do not send the same snapshot twice. Each update replaces the
-  whole snapshot, belongs to the connection, and is never replayed.
+  data changes. Skip it if your last `quota/status` response or
+  `quota/status_update` on the connection already reported the same snapshot.
+  Each update replaces the whole snapshot, belongs to the connection, and is
+  never replayed.
 - Answer `quota/status` with data at least as recent as the last snapshot you
   sent on the connection. Answer an empty `pools` list when you have no data,
   and an error when you cannot get it.
@@ -1696,8 +1704,9 @@ For an agent that advertises the `title` session capability:
 - Rename any session that exists, including one that is not active on the
   connection. Answer `-32002` (Resource not found) for a session that does not
   exist.
-- Respond once you have stored the title, with the title you stored. You can
-  normalize it first, for example by trimming whitespace or truncating it.
+- Store the title, then respond with the title you stored. If you cannot store
+  it, return an error. You can normalize the title first, for example by
+  trimming whitespace or truncating it.
 - Answer `-32602` (Invalid params), with a message that says why, for a title
   you do not accept. A title that is empty after normalization always gets
   this error.
@@ -1867,9 +1876,9 @@ be present and non-null.
 If you implement an Agent, apply choices in order to the default or
 restored settings, before replay. Skip unknown options, unavailable values
 and choices whose type no longer matches the option. Reject malformed
-entries and duplicate IDs with `-32602` (Invalid params). In v2, reject
-unsupported value types too. Return the resulting options in the response.
-See the initial value rules for
+entries and duplicate IDs with `-32602` (Invalid params). In v2, also reject
+a value type you do not support, even if the option is unknown. Return the
+resulting options in the response. See the initial value rules for
 [v1](https://agentclientprotocol.com/protocol/v1/session-config-options#initial-values)
 and [v2](https://agentclientprotocol.com/protocol/v2/session-config-options#initial-values).
 
@@ -1950,3 +1959,37 @@ replay `session_rewound`. Rebuild cursors from `cursor_update` on a full
 replay. On a resume without replay, keep existing cursors until the Agent
 invalidates them. See
 [session rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind).
+
+#### Rules clarified in schema 1.26.1
+
+Schema 1.26.1 changes no types. It clarifies these v2 rules.
+
+For an agent:
+
+- Accept `session/resume` for a session that is already active, and let its
+  foreground work continue. If the client asks for a replay while a message is
+  still streaming, replay the content so far. Send the later chunks with the
+  same `messageId` after `replay_complete`.
+- Do not reject `session/set_config_option` only because foreground work is
+  active. You decide whether the change applies to that work. Another change
+  can apply before you respond, so return the values that are in effect when
+  you respond.
+- Keep a terminal or tool call in the `background` list until it ends or until
+  foreground work waits for it. A `pending` or `paused` tool call stays in the
+  list too. When an item ends, report its outcome before you send a list
+  without it. If an item keeps running after foreground work stops waiting for
+  it, list it again.
+- With `unstable_session_fork`, do not reject `session/fork` only because the
+  source session is not active on the connection. Copy all the history before
+  the fork point and nothing after it. If the request has a `cursorId`, fork at
+  the position the cursor had when you announced it, even if the source session
+  has newer messages.
+
+For a client:
+
+- To see which choices the agent applied, match the options in the setup
+  response by `configId`. Then compare each `currentValue` with the value you
+  requested.
+- A message between two sessions can appear in both transcripts, each time
+  with its own `messageId`. Use `senderMessageId` and `recipientMessageId` to
+  link the two entries. Equal `messageId` values do not link them.

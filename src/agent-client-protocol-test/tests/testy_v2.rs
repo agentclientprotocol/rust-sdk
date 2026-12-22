@@ -422,6 +422,18 @@ async fn testy_v2_prompt_acceptance_is_independent_from_cancellation_completion(
                 v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(_))
             ));
 
+            // Resuming the active session leaves its work running.
+            connection
+                .resume_session(session.session_id().clone(), PathBuf::from("/tmp"))
+                .start_session()
+                .block_task()
+                .await?;
+            assert_session_info_snapshot(next_update(&mut event_rx).await);
+            assert!(matches!(
+                next_update(&mut event_rx).await.update,
+                v2::SessionUpdate::StateUpdate(v2::StateUpdate::Running(_))
+            ));
+
             session.cancel_active_work()?;
             assert!(matches!(
                 next_update(&mut event_rx).await.update,
