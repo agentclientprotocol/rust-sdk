@@ -33,6 +33,14 @@ const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(1);
 #[cfg(unix)]
 const TERMINATE_GRACE_PERIOD: Duration = Duration::from_secs(2);
 
+/// Held while an agent process starts, so that agents start one at a time.
+///
+/// On macOS, the standard library creates a pipe first and marks it
+/// close-on-exec in a second step. A process started between the two steps
+/// inherits the pipe. If that pipe is another agent's stdin, the agent cannot
+/// see its stdin close until the process exits.
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
 /// Bounds for the graceful shutdown of a spawned agent process.
 ///
 /// This is crate-private so tests can shorten the waits without growing the
@@ -320,6 +328,7 @@ impl AcpAgent {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
 
+        let _spawn_guard = SPAWN_LOCK.lock().expect("spawn lock poisoned");
         let mut child = cmd.spawn().map_err(crate::Error::into_internal_error)?;
 
         let child_stdin = child
@@ -1530,6 +1539,32 @@ mod tests {
                     Some("Process exited with exit status: 2: closing\n"),
                     "{error:?}"
                 );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn agents_started_together_do_not_share_stdin() {
+        let agent = AcpAgent::from_args(["/bin/sh", "-c", "cat"]).unwrap();
+        let barrier = std::sync::Barrier::new(16);
+        // One round can miss the race, so start several groups of agents.
+        for _ in 0..10 {
+            let agents = std::thread::scope(|scope| {
+                let threads = [(); 16].map(|()| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        agent.spawn_process().unwrap()
+                    })
+                });
+                threads.map(|thread| thread.join().unwrap())
+            });
+            for (stdin, _, _, mut child) in agents {
+                drop(stdin);
+                tokio::time::timeout(Duration::from_secs(5), child.status())
+                    .await
+                    .expect("closing an agent's stdin should end it while other agents run")
+                    .unwrap();
             }
         }
     }
