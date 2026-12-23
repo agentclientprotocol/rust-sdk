@@ -2044,13 +2044,13 @@ mod tests {
     #[tokio::test]
     async fn graceful_shutdown_sigkills_child_ignoring_sigterm() {
         let markers = ShutdownMarkers::new("kill");
-        // The trap records SIGTERM but keeps running; `sleep` itself is
-        // killed by the group SIGTERM, and the loop starts another one. The
-        // trap is installed before the PID is written, so shutdown cannot
-        // start before it. The terminate window leaves a loaded machine time
-        // to run the trap before SIGKILL.
+        // The trap records SIGTERM without exiting. The shell runs it only when
+        // the current `sleep` ends, and a `sleep` that is just starting can miss
+        // the signal, so each one is much shorter than the terminate window. The
+        // trap is installed before the PID is written, so shutdown cannot start
+        // before it.
         let agent = markers.agent(
-            r#"trap 'echo term > "$2"' TERM; echo $$ > "$1"; while :; do sleep 1; done"#,
+            r#"trap 'echo term > "$2"' TERM; echo $$ > "$1"; while :; do sleep 0.1; done"#,
             ShutdownTimeouts {
                 exit: Duration::from_millis(100),
                 terminate: Duration::from_secs(1),
