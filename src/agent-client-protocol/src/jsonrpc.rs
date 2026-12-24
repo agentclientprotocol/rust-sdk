@@ -7565,6 +7565,7 @@ where
 pub struct ByteStreams<OB, IB> {
     outgoing: OB,
     incoming: IB,
+    max_line_bytes: usize,
 }
 
 impl<OB, IB> ByteStreams<OB, IB>
@@ -7572,9 +7573,21 @@ where
     OB: AsyncWrite + Send + 'static,
     IB: AsyncRead + Send + 'static,
 {
-    /// Create a new byte stream transport.
+    /// Create a new byte stream transport with the default maximum incoming line length (16 MiB).
+    #[must_use]
     pub fn new(outgoing: OB, incoming: IB) -> Self {
-        Self { outgoing, incoming }
+        Self {
+            outgoing,
+            incoming,
+            max_line_bytes: DEFAULT_MAX_LINE_BYTES,
+        }
+    }
+
+    /// Set the maximum incoming line length in bytes before rejecting with an I/O error.
+    #[must_use]
+    pub fn with_max_line_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_line_bytes = max_bytes;
+        self
     }
 
     fn into_lines(
@@ -7583,48 +7596,141 @@ where
         impl futures::Sink<String, Error = std::io::Error> + Send + 'static,
         impl futures::Stream<Item = std::io::Result<String>> + Send + 'static,
     > {
-        let Self { outgoing, incoming } = self;
+        let Self {
+            outgoing,
+            incoming,
+            max_line_bytes,
+        } = self;
 
-        let incoming_lines = Box::pin(lossy_lines(incoming));
+        let incoming_lines = Box::pin(lossy_lines_with_limit(incoming, max_line_bytes));
         let outgoing_lines = transport_actor::LineWriter::new(outgoing);
 
         Lines::new(outgoing_lines, incoming_lines)
     }
 }
 
-/// Splits `reader` into lines, without their `\n` or `\r\n` endings.
+/// Default maximum incoming line length in bytes (16 MiB).
+pub(crate) const DEFAULT_MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+fn line_too_long_error(max_line_bytes: usize) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("incoming line exceeds maximum length of {max_line_bytes} bytes"),
+    )
+}
+
+fn decode_lossy_line(line: Vec<u8>) -> String {
+    String::from_utf8(line).unwrap_or_else(|error| {
+        // The line's content may be private, so it is not logged.
+        tracing::debug!("Replaced invalid UTF-8 in an incoming line");
+        String::from_utf8_lossy(error.as_bytes()).into_owned()
+    })
+}
+
+/// Splits `reader` into lines up to `max_line_bytes` (excluding their `\n` or `\r\n` endings).
 ///
 /// Bytes that are not valid UTF-8 are replaced with U+FFFD. Reporting them as
 /// a read error would end the connection over one message. A line that is
 /// JSON after the replacement is delivered, for example one with such a byte
 /// inside a string. Any other line is a [`TransportFrame::Malformed`].
-pub(crate) fn lossy_lines<R>(
+///
+/// Returns [`std::io::ErrorKind::InvalidData`] before buffering more than
+/// `max_line_bytes` if an incoming line exceeds the limit.
+pub(crate) fn lossy_lines_with_limit<R>(
     reader: R,
+    max_line_bytes: usize,
 ) -> impl futures::Stream<Item = std::io::Result<String>> + Send + 'static
 where
     R: AsyncRead + Send + 'static,
 {
     use futures::AsyncBufReadExt as _;
 
+    enum ChunkAction {
+        Complete(usize),
+        Continue { consume: usize, trailing_cr: bool },
+    }
+
     let reader = Box::pin(futures::io::BufReader::new(reader));
-    futures::stream::try_unfold(reader, async |mut reader| {
+    futures::stream::try_unfold(reader, move |mut reader| async move {
         let mut line = Vec::new();
-        if reader.read_until(b'\n', &mut line).await? == 0 {
-            return Ok::<_, std::io::Error>(None);
-        }
-        if line.ends_with(b"\n") {
-            line.pop();
-            if line.ends_with(b"\r") {
-                line.pop();
+        let mut saw_cr = false;
+
+        loop {
+            let chunk = reader.fill_buf().await?;
+            if chunk.is_empty() {
+                if line.is_empty() && !saw_cr {
+                    return Ok::<_, std::io::Error>(None);
+                }
+                if saw_cr {
+                    if line.len() >= max_line_bytes {
+                        return Err(line_too_long_error(max_line_bytes));
+                    }
+                    line.push(b'\r');
+                }
+                return Ok(Some((decode_lossy_line(line), reader)));
+            }
+
+            let action = if saw_cr && chunk[0] == b'\n' {
+                ChunkAction::Complete(1)
+            } else {
+                if saw_cr {
+                    if line.len() >= max_line_bytes {
+                        return Err(line_too_long_error(max_line_bytes));
+                    }
+                    line.push(b'\r');
+                }
+
+                if let Some(nl_pos) = chunk.iter().position(|&b| b == b'\n') {
+                    let content = chunk[..nl_pos]
+                        .strip_suffix(b"\r")
+                        .unwrap_or(&chunk[..nl_pos]);
+                    if content.len() > max_line_bytes - line.len() {
+                        return Err(line_too_long_error(max_line_bytes));
+                    }
+                    line.extend_from_slice(content);
+                    ChunkAction::Complete(nl_pos + 1)
+                } else {
+                    let (content, trailing_cr) = match chunk.strip_suffix(b"\r") {
+                        Some(rest) => (rest, true),
+                        None => (chunk, false),
+                    };
+                    if content.len() > max_line_bytes - line.len() {
+                        return Err(line_too_long_error(max_line_bytes));
+                    }
+                    line.extend_from_slice(content);
+                    ChunkAction::Continue {
+                        consume: chunk.len(),
+                        trailing_cr,
+                    }
+                }
+            };
+
+            match action {
+                ChunkAction::Complete(consume) => {
+                    reader.consume_unpin(consume);
+                    return Ok(Some((decode_lossy_line(line), reader)));
+                }
+                ChunkAction::Continue {
+                    consume,
+                    trailing_cr,
+                } => {
+                    reader.consume_unpin(consume);
+                    saw_cr = trailing_cr;
+                }
             }
         }
-        let line = String::from_utf8(line).unwrap_or_else(|error| {
-            // The line's content may be private, so it is not logged.
-            tracing::debug!("Replaced invalid UTF-8 in an incoming line");
-            String::from_utf8_lossy(error.as_bytes()).into_owned()
-        });
-        Ok(Some((line, reader)))
     })
+}
+
+/// Splits `reader` into lines using [`DEFAULT_MAX_LINE_BYTES`], without their `\n` or `\r\n` endings.
+#[cfg(test)]
+pub(crate) fn lossy_lines<R>(
+    reader: R,
+) -> impl futures::Stream<Item = std::io::Result<String>> + Send + 'static
+where
+    R: AsyncRead + Send + 'static,
+{
+    lossy_lines_with_limit(reader, DEFAULT_MAX_LINE_BYTES)
 }
 
 #[cfg(any(
@@ -9214,6 +9320,105 @@ mod tests {
         let lines: Vec<String> = lossy_lines(reader).try_collect().await.unwrap();
 
         assert_eq!(lines, ["crlf", "", "inva\u{FFFD}lid", "no ending"]);
+    }
+
+    struct OneByteReader<'a> {
+        bytes: &'a [u8],
+    }
+
+    impl futures::AsyncRead for OneByteReader<'_> {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &mut [u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            if self.bytes.is_empty() || buf.is_empty() {
+                return std::task::Poll::Ready(Ok(0));
+            }
+            buf[0] = self.bytes[0];
+            self.bytes = &self.bytes[1..];
+            std::task::Poll::Ready(Ok(1))
+        }
+    }
+
+    #[tokio::test]
+    async fn lossy_lines_with_limit_allows_exact_limit_and_split_crlf() {
+        use futures::TryStreamExt as _;
+
+        let input = b"12345\nabcde\r\n1234\r\r\nfghij";
+        let lines: Vec<String> = lossy_lines_with_limit(OneByteReader { bytes: input }, 5)
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(lines, ["12345", "abcde", "1234\r", "fghij"]);
+
+        let zero_limit_lines: Vec<String> =
+            lossy_lines_with_limit(OneByteReader { bytes: b"\n\r\n" }, 0)
+                .try_collect()
+                .await
+                .unwrap();
+        assert_eq!(zero_limit_lines, ["", ""]);
+    }
+
+    #[tokio::test]
+    async fn lossy_lines_with_limit_rejects_oversized_and_unbounded_lines() {
+        use futures::StreamExt as _;
+
+        for bytes in [
+            b"123456".as_slice(),
+            b"123456\n".as_slice(),
+            b"12345\rx\n".as_slice(),
+            b"12345\r".as_slice(),
+            b"12345\r\r\n".as_slice(),
+        ] {
+            let mut stream = std::pin::pin!(lossy_lines_with_limit(OneByteReader { bytes }, 5,));
+            let err = stream
+                .next()
+                .await
+                .expect("stream should yield an error")
+                .expect_err("oversized line should fail");
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        }
+
+        let mut zero_err_stream =
+            std::pin::pin!(lossy_lines_with_limit(OneByteReader { bytes: b"a\n" }, 0));
+        let err = zero_err_stream
+            .next()
+            .await
+            .unwrap()
+            .expect_err("non-empty line should fail under zero limit");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+        let mut infinite_stream =
+            std::pin::pin!(lossy_lines_with_limit(futures::io::repeat(b'x'), 64));
+        let err = infinite_stream
+            .next()
+            .await
+            .expect("stream should stop before EOF on unbounded input")
+            .expect_err("unterminated infinite line must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn byte_streams_with_max_line_bytes_rejects_oversized_incoming_line() {
+        let streams = ByteStreams::new(futures::io::sink(), futures::io::repeat(b'x'))
+            .with_max_line_bytes(64);
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            crate::UntypedRole
+                .builder()
+                .connect_with(streams, async |_cx| {
+                    futures::future::pending::<Result<(), crate::Error>>().await
+                }),
+        )
+        .await
+        .expect("oversized line should terminate the connection before hanging")
+        .expect_err("oversized incoming line should error");
+        let detail = format!("{err:?}");
+        assert!(
+            detail.contains("exceeds maximum length"),
+            "unexpected error: {detail}"
+        );
     }
 
     #[test]

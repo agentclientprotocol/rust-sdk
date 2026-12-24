@@ -9,11 +9,14 @@ use std::sync::Arc;
 /// which is the standard transport for MCP and ACP subprocess communication.
 pub struct Stdio {
     debug_callback: Option<DebugCallback>,
+    max_line_bytes: usize,
 }
 
 impl std::fmt::Debug for Stdio {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Stdio").finish_non_exhaustive()
+        f.debug_struct("Stdio")
+            .field("max_line_bytes", &self.max_line_bytes)
+            .finish_non_exhaustive()
     }
 }
 
@@ -23,7 +26,15 @@ impl Stdio {
     pub fn new() -> Self {
         Self {
             debug_callback: None,
+            max_line_bytes: crate::jsonrpc::DEFAULT_MAX_LINE_BYTES,
         }
+    }
+
+    /// Set the maximum incoming line length in bytes before rejecting with an I/O error.
+    #[must_use]
+    pub fn with_max_line_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_line_bytes = max_bytes;
+        self
     }
 
     /// Add a debug callback that will be invoked for each line sent/received.
@@ -55,15 +66,16 @@ impl<Counterpart: Role> ConnectTo<Counterpart> for Stdio {
             use futures::StreamExt;
 
             let incoming_callback = callback.clone();
-            let incoming_lines =
-                Box::pin(crate::jsonrpc::lossy_lines(stdin).inspect(move |result| {
-                    if let Ok(line) = result {
-                        incoming_callback(line, LineDirection::Stdin);
-                    }
-                }))
-                    as std::pin::Pin<
-                        Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>,
-                    >;
+            let incoming_lines = Box::pin(
+                crate::jsonrpc::lossy_lines_with_limit(stdin, self.max_line_bytes).inspect(
+                    move |result| {
+                        if let Ok(line) = result {
+                            incoming_callback(line, LineDirection::Stdin);
+                        }
+                    },
+                ),
+            )
+                as std::pin::Pin<Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>>;
 
             let outgoing_sink = Box::pin(futures::sink::unfold(
                 (stdout, callback),
@@ -81,7 +93,22 @@ impl<Counterpart: Role> ConnectTo<Counterpart> for Stdio {
             )
             .await
         } else {
-            ConnectTo::<Counterpart>::connect_to(ByteStreams::new(stdout, stdin), client).await
+            ConnectTo::<Counterpart>::connect_to(
+                ByteStreams::new(stdout, stdin).with_max_line_bytes(self.max_line_bytes),
+                client,
+            )
+            .await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Stdio;
+
+    #[test]
+    fn stdio_with_max_line_bytes_sets_limit() {
+        let transport = Stdio::new().with_max_line_bytes(4096);
+        assert_eq!(transport.max_line_bytes, 4096);
     }
 }

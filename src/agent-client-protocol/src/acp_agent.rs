@@ -223,6 +223,7 @@ pub struct AcpAgent {
     config: AcpAgentConfig,
     debug_callback: Option<DebugCallback>,
     shutdown_timeouts: ShutdownTimeouts,
+    max_stdout_line_bytes: usize,
 }
 
 impl std::fmt::Debug for AcpAgent {
@@ -234,6 +235,7 @@ impl std::fmt::Debug for AcpAgent {
                 &self.debug_callback.as_ref().map(|_| "..."),
             )
             .field("shutdown_timeouts", &self.shutdown_timeouts)
+            .field("max_stdout_line_bytes", &self.max_stdout_line_bytes)
             .finish()
     }
 }
@@ -246,6 +248,7 @@ impl AcpAgent {
             config,
             debug_callback: None,
             shutdown_timeouts: ShutdownTimeouts::default(),
+            max_stdout_line_bytes: crate::jsonrpc::DEFAULT_MAX_LINE_BYTES,
         }
     }
 
@@ -284,6 +287,13 @@ impl AcpAgent {
         F: Fn(&str, LineDirection) + Send + Sync + 'static,
     {
         self.debug_callback = Some(Arc::new(callback));
+        self
+    }
+
+    /// Set the maximum incoming stdout line length in bytes before rejecting with an I/O error.
+    #[must_use]
+    pub fn with_max_stdout_line_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_stdout_line_bytes = max_bytes;
         self
     }
 
@@ -855,14 +865,18 @@ impl AcpAgent {
             Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>,
         > = if let Some(callback) = self.debug_callback.clone() {
             Box::pin(
-                crate::jsonrpc::lossy_lines(child_stdout).inspect(move |result| {
-                    if let Ok(line) = result {
-                        callback(line, LineDirection::Stdout);
-                    }
-                }),
+                crate::jsonrpc::lossy_lines_with_limit(child_stdout, self.max_stdout_line_bytes)
+                    .inspect(move |result| {
+                        if let Ok(line) = result {
+                            callback(line, LineDirection::Stdout);
+                        }
+                    }),
             )
         } else {
-            Box::pin(crate::jsonrpc::lossy_lines(child_stdout))
+            Box::pin(crate::jsonrpc::lossy_lines_with_limit(
+                child_stdout,
+                self.max_stdout_line_bytes,
+            ))
         };
 
         // The JSON-RPC transport keeps polling stdout while it drains stdin.
@@ -2202,5 +2216,46 @@ mod tests {
                 .is_some_and(|message| message.contains("unknown field")),
             "unexpected error: {error:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn oversized_stdout_line_errors_and_kills_child() {
+        let (agent, mut pid_rx) = wrapper_agent(
+            "echo ACP_TEST_CHILD_PID=$$ >&2; read -r _start; printf '%0128d' 0; exec sleep 30",
+        );
+        let agent = agent.with_max_stdout_line_bytes(64);
+        let (channel, connection) = crate::ConnectTo::<Client>::into_channel_and_future(agent);
+        let mut connection = connection.expect("AcpAgent owns its process connection");
+
+        let child_pid = reported_descendant_pid(&mut connection, &mut pid_rx).await;
+        let mut cleanup = KillOnDrop(Some(child_pid));
+
+        let crate::Channel {
+            rx: _incoming,
+            tx: outgoing,
+        } = channel;
+        outgoing
+            .unbounded_send(crate::TransportFrame::Single(
+                crate::RawJsonRpcMessage::notification(
+                    "test/start".to_string(),
+                    serde_json::json!({}),
+                )
+                .expect("notification should build"),
+            ))
+            .expect("outgoing channel should accept trigger notification");
+
+        let err = tokio::time::timeout(std::time::Duration::from_secs(5), &mut connection)
+            .await
+            .expect("oversized stdout line should fail promptly without waiting for newline")
+            .expect_err("oversized stdout line should fail the connection");
+        let detail = format!("{err:?}");
+        assert!(
+            detail.contains("exceeds maximum length"),
+            "unexpected error: {detail}"
+        );
+
+        assert_process_exits(child_pid).await;
+        cleanup.disarm();
     }
 }
