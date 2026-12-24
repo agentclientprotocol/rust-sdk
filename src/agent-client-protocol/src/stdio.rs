@@ -1,7 +1,7 @@
 //! Stdio transport for connecting ACP components via standard input/output.
 
 use crate::{ByteStreams, ConnectTo, LineDirection, Role, line_direction::DebugCallback};
-use std::sync::Arc;
+use std::{num::NonZeroUsize, sync::Arc};
 
 /// A transport that connects to an ACP peer via standard input/output.
 ///
@@ -9,14 +9,12 @@ use std::sync::Arc;
 /// which is the standard transport for MCP and ACP subprocess communication.
 pub struct Stdio {
     debug_callback: Option<DebugCallback>,
-    max_line_bytes: usize,
+    max_line_size: NonZeroUsize,
 }
 
 impl std::fmt::Debug for Stdio {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Stdio")
-            .field("max_line_bytes", &self.max_line_bytes)
-            .finish_non_exhaustive()
+        f.debug_struct("Stdio").finish_non_exhaustive()
     }
 }
 
@@ -26,15 +24,8 @@ impl Stdio {
     pub fn new() -> Self {
         Self {
             debug_callback: None,
-            max_line_bytes: crate::jsonrpc::DEFAULT_MAX_LINE_BYTES,
+            max_line_size: crate::jsonrpc::DEFAULT_MAX_LINE_SIZE,
         }
-    }
-
-    /// Set the maximum incoming line length in bytes before rejecting with an I/O error.
-    #[must_use]
-    pub fn with_max_line_bytes(mut self, max_bytes: usize) -> Self {
-        self.max_line_bytes = max_bytes;
-        self
     }
 
     /// Add a debug callback that will be invoked for each line sent/received.
@@ -44,6 +35,17 @@ impl Stdio {
         F: Fn(&str, LineDirection) + Send + Sync + 'static,
     {
         self.debug_callback = Some(Arc::new(callback));
+        self
+    }
+
+    /// Set the maximum size, in bytes, of a line read from stdin.
+    ///
+    /// Each line carries one JSON-RPC message. The default limit is 64 MiB, not
+    /// counting the `\n` or `\r\n` at the end of the line. A longer line ends the
+    /// connection with an error.
+    #[must_use]
+    pub fn with_max_line_size(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_line_size = bytes;
         self
     }
 }
@@ -67,13 +69,11 @@ impl<Counterpart: Role> ConnectTo<Counterpart> for Stdio {
 
             let incoming_callback = callback.clone();
             let incoming_lines = Box::pin(
-                crate::jsonrpc::lossy_lines_with_limit(stdin, self.max_line_bytes).inspect(
-                    move |result| {
-                        if let Ok(line) = result {
-                            incoming_callback(line, LineDirection::Stdin);
-                        }
-                    },
-                ),
+                crate::jsonrpc::lossy_lines(stdin, self.max_line_size).inspect(move |result| {
+                    if let Ok(line) = result {
+                        incoming_callback(line, LineDirection::Stdin);
+                    }
+                }),
             )
                 as std::pin::Pin<Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>>;
 
@@ -94,21 +94,10 @@ impl<Counterpart: Role> ConnectTo<Counterpart> for Stdio {
             .await
         } else {
             ConnectTo::<Counterpart>::connect_to(
-                ByteStreams::new(stdout, stdin).with_max_line_bytes(self.max_line_bytes),
+                ByteStreams::new(stdout, stdin).with_max_line_size(self.max_line_size),
                 client,
             )
             .await
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Stdio;
-
-    #[test]
-    fn stdio_with_max_line_bytes_sets_limit() {
-        let transport = Stdio::new().with_max_line_bytes(4096);
-        assert_eq!(transport.max_line_bytes, 4096);
     }
 }

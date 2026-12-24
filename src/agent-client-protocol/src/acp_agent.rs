@@ -5,9 +5,13 @@
 //! configuration.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use async_process::Child;
@@ -193,6 +197,10 @@ impl AcpAgentConfig {
 /// the agent one second to exit. A nonzero exit takes precedence over that error.
 /// A successful exit or an expired wait preserves the original error.
 ///
+/// If reading the agent's stdout fails, for example because a line exceeds the
+/// [size limit](Self::with_max_line_size), `AcpAgent` kills the process
+/// immediately and returns the read error.
+///
 /// Nonzero process exits include a bounded stderr tail in the returned error.
 /// Collection waits only for a bounded shutdown period; if stderr EOF does not
 /// arrive, bytes already captured are still reported.
@@ -223,7 +231,7 @@ pub struct AcpAgent {
     config: AcpAgentConfig,
     debug_callback: Option<DebugCallback>,
     shutdown_timeouts: ShutdownTimeouts,
-    max_stdout_line_bytes: usize,
+    max_line_size: NonZeroUsize,
 }
 
 impl std::fmt::Debug for AcpAgent {
@@ -235,7 +243,7 @@ impl std::fmt::Debug for AcpAgent {
                 &self.debug_callback.as_ref().map(|_| "..."),
             )
             .field("shutdown_timeouts", &self.shutdown_timeouts)
-            .field("max_stdout_line_bytes", &self.max_stdout_line_bytes)
+            .field("max_line_size", &self.max_line_size)
             .finish()
     }
 }
@@ -248,7 +256,7 @@ impl AcpAgent {
             config,
             debug_callback: None,
             shutdown_timeouts: ShutdownTimeouts::default(),
-            max_stdout_line_bytes: crate::jsonrpc::DEFAULT_MAX_LINE_BYTES,
+            max_line_size: crate::jsonrpc::DEFAULT_MAX_LINE_SIZE,
         }
     }
 
@@ -290,10 +298,27 @@ impl AcpAgent {
         self
     }
 
-    /// Set the maximum incoming stdout line length in bytes before rejecting with an I/O error.
+    /// Set the maximum size, in bytes, of a line read from the agent's stdout.
+    ///
+    /// Each line carries one JSON-RPC message. The default limit is 64 MiB, not
+    /// counting the `\n` or `\r\n` at the end of the line. A longer line ends the
+    /// connection with an error and kills the agent process.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    ///
+    /// use agent_client_protocol::{AcpAgent, AcpAgentConfig};
+    ///
+    /// const MIB: usize = 1024 * 1024;
+    ///
+    /// let agent = AcpAgent::new(AcpAgentConfig::new("my-agent"))
+    ///     .with_max_line_size(NonZeroUsize::new(128 * MIB).unwrap());
+    /// ```
     #[must_use]
-    pub fn with_max_stdout_line_bytes(mut self, max_bytes: usize) -> Self {
-        self.max_stdout_line_bytes = max_bytes;
+    pub fn with_max_line_size(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_line_size = bytes;
         self
     }
 
@@ -820,6 +845,8 @@ struct AgentProcess {
     #[cfg(unix)]
     child_pid: u32,
     shutdown_timeouts: ShutdownTimeouts,
+    /// Whether reading the agent's stdout failed.
+    stdout_failed: Arc<AtomicBool>,
 }
 
 impl AcpAgent {
@@ -865,17 +892,18 @@ impl AcpAgent {
             Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>,
         > = if let Some(callback) = self.debug_callback.clone() {
             Box::pin(
-                crate::jsonrpc::lossy_lines_with_limit(child_stdout, self.max_stdout_line_bytes)
-                    .inspect(move |result| {
+                crate::jsonrpc::lossy_lines(child_stdout, self.max_line_size).inspect(
+                    move |result| {
                         if let Ok(line) = result {
                             callback(line, LineDirection::Stdout);
                         }
-                    }),
+                    },
+                ),
             )
         } else {
-            Box::pin(crate::jsonrpc::lossy_lines_with_limit(
+            Box::pin(crate::jsonrpc::lossy_lines(
                 child_stdout,
-                self.max_stdout_line_bytes,
+                self.max_line_size,
             ))
         };
 
@@ -886,9 +914,14 @@ impl AcpAgent {
         let (stdout_eof_tx, stdout_eof_rx) = futures::channel::oneshot::channel();
         let stdout_eof_rx = stdout_eof_rx.shared();
         let mut stdout_eof_tx = Some(stdout_eof_tx);
+        let stdout_failed = Arc::new(AtomicBool::new(false));
+        let stdout_failed_flag = stdout_failed.clone();
         let mut incoming_lines = incoming_lines;
         let incoming_lines: AgentIncomingLines = Box::pin(futures::stream::poll_fn(move |cx| {
             let next = incoming_lines.as_mut().poll_next(cx);
+            if matches!(next, std::task::Poll::Ready(Some(Err(_)))) {
+                stdout_failed_flag.store(true, Ordering::Release);
+            }
             if matches!(next, std::task::Poll::Ready(None))
                 && let Some(stdout_eof_tx) = stdout_eof_tx.take()
             {
@@ -930,6 +963,7 @@ impl AcpAgent {
             #[cfg(unix)]
             child_pid,
             shutdown_timeouts,
+            stdout_failed,
         };
         let (eof_error_tx, eof_error_rx) = futures::channel::oneshot::channel();
         let (process_done_tx, process_done_rx) = futures::channel::oneshot::channel();
@@ -969,6 +1003,7 @@ impl AgentProcess {
             #[cfg(unix)]
             child_pid,
             shutdown_timeouts,
+            stdout_failed,
         } = self;
         // Boxed (not stack-pinned) so `select` drops it on completion.
         let protocol_future = Box::pin(protocol_future);
@@ -978,6 +1013,11 @@ impl AgentProcess {
         let main_race = async {
             match futures::future::select(protocol_future, child_wait).await {
                 futures::future::Either::Left((result, child_wait)) => {
+                    // The agent may still be writing to the stdout that was just
+                    // closed. A broken-pipe exit must not replace the read error.
+                    if stdout_failed.load(Ordering::Acquire) {
+                        return result;
+                    }
                     // `select` has dropped the completed protocol future and,
                     // with it, the outgoing sink that owns `child_stdin`. The
                     // agent therefore sees EOF on stdin, which is the ACP
@@ -1830,6 +1870,22 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn oversized_stdout_line_is_reported_instead_of_the_broken_pipe_exit() {
+        // The line does not fit in the pipe, so closing stdout kills the writer.
+        let agent = AcpAgent::from_args(["head", "-c", "1000000", "/dev/zero"])
+            .unwrap()
+            .with_max_line_size(NonZeroUsize::new(64).unwrap());
+
+        let error = Client.v1().connect_to(agent).await.unwrap_err();
+
+        assert_eq!(
+            error.data,
+            Some("incoming line exceeds the limit of 64 bytes".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn cancellation_during_eof_diagnostics_kills_the_child() {
         let (mut agent, mut pid_rx) = wrapper_agent(
             "read -r request; exec 1>&-; cat >/dev/null; echo ACP_TEST_CHILD_PID=$$ >&2; exec sleep 30",
@@ -2216,46 +2272,5 @@ mod tests {
                 .is_some_and(|message| message.contains("unknown field")),
             "unexpected error: {error:?}"
         );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn oversized_stdout_line_errors_and_kills_child() {
-        let (agent, mut pid_rx) = wrapper_agent(
-            "echo ACP_TEST_CHILD_PID=$$ >&2; read -r _start; printf '%0128d' 0; exec sleep 30",
-        );
-        let agent = agent.with_max_stdout_line_bytes(64);
-        let (channel, connection) = crate::ConnectTo::<Client>::into_channel_and_future(agent);
-        let mut connection = connection.expect("AcpAgent owns its process connection");
-
-        let child_pid = reported_descendant_pid(&mut connection, &mut pid_rx).await;
-        let mut cleanup = KillOnDrop(Some(child_pid));
-
-        let crate::Channel {
-            rx: _incoming,
-            tx: outgoing,
-        } = channel;
-        outgoing
-            .unbounded_send(crate::TransportFrame::Single(
-                crate::RawJsonRpcMessage::notification(
-                    "test/start".to_string(),
-                    serde_json::json!({}),
-                )
-                .expect("notification should build"),
-            ))
-            .expect("outgoing channel should accept trigger notification");
-
-        let err = tokio::time::timeout(std::time::Duration::from_secs(5), &mut connection)
-            .await
-            .expect("oversized stdout line should fail promptly without waiting for newline")
-            .expect_err("oversized stdout line should fail the connection");
-        let detail = format!("{err:?}");
-        assert!(
-            detail.contains("exceeds maximum length"),
-            "unexpected error: {detail}"
-        );
-
-        assert_process_exits(child_pid).await;
-        cleanup.disarm();
     }
 }
