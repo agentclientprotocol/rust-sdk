@@ -323,17 +323,16 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
         self.inner.send_notification_to(peer, notification)
     }
 
-    /// Send a `$/cancel_request` notification to the default counterpart peer.
+    /// Sends `$/cancel_request` for a request you sent to the default peer.
     ///
-    /// Prefer [`SentRequest::cancel`](crate::SentRequest::cancel) when you
-    /// have the request handle. `request_id` is a v2 request ID, such as the
-    /// [`id`](crate::SentRequest::id) of a request sent through this
-    /// connection. The raw [`ConnectionTo::send_cancel_request`](crate::ConnectionTo::send_cancel_request)
-    /// takes any [`RawJsonRpcId`](crate::RawJsonRpcId).
+    /// Pass the original [request ID](crate::SentRequest::id). If you still
+    /// have the handle, prefer [`SentRequest::cancel`](crate::SentRequest::cancel).
     ///
     /// # Errors
     ///
-    /// Returns an error if the cancellation notification cannot be encoded or queued.
+    /// Returns `-32602` (Invalid params) for an integer outside the
+    /// [v2 request ID range](crate::RawJsonRpcId). Sending can also fail
+    /// if the SDK cannot encode or queue the notification.
     pub fn send_cancel_request(
         &self,
         request_id: impl Into<crate::v2::schema::RequestId>,
@@ -341,19 +340,17 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
     where
         Counterpart: HasPeer<Counterpart>,
     {
-        self.inner.send_cancel_request(request_id.into())
+        self.send_cancel_request_to(self.counterpart(), request_id)
     }
 
-    /// Send a `$/cancel_request` notification to a specific peer.
+    /// Sends `$/cancel_request` to the peer that received the original request.
     ///
-    /// The notification is always sent plain, never wrapped in
-    /// `proxy/successor`, as the raw
-    /// [`ConnectionTo::send_cancel_request_to`](crate::ConnectionTo::send_cancel_request_to)
-    /// describes. See [`send_cancel_request`](Self::send_cancel_request).
+    /// The SDK sends this notification directly, without a `proxy/successor`
+    /// wrapper. See [`ConnectionTo::send_cancel_request_to`](crate::ConnectionTo::send_cancel_request_to).
     ///
     /// # Errors
     ///
-    /// Returns an error if the cancellation notification cannot be encoded or queued.
+    /// Returns the same errors as [`send_cancel_request`](Self::send_cancel_request).
     pub fn send_cancel_request_to<Peer: Role>(
         &self,
         peer: Peer,
@@ -362,7 +359,11 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
     where
         Counterpart: HasPeer<Peer>,
     {
-        self.inner.send_cancel_request_to(peer, request_id.into())
+        let id = crate::RawJsonRpcId::from(request_id.into());
+        if !id.is_valid_for_v2() {
+            return Err(crate::Error::invalid_params().data(super::raw_id::INVALID_V2_REQUEST_ID));
+        }
+        self.inner.send_cancel_request_to(peer, id)
     }
 
     /// Register a low-level dynamic message handler.

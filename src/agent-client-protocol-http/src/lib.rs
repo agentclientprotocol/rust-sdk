@@ -3,8 +3,9 @@
 //! Both sides serve ACP over a single endpoint, `/acp` by default:
 //!
 //! - `POST` carries client-to-agent JSON-RPC messages. An `initialize` request
-//!   without an `Acp-Connection-Id` header creates a connection and returns its
-//!   ID in that header.
+//!   without an `Acp-Connection-Id` header starts a new connection. On success,
+//!   the server returns the connection ID in that header. If the Agent rejects
+//!   the request, the server returns the error and closes the connection.
 //! - `GET` with `Accept: text/event-stream` streams agent-to-client messages
 //!   over SSE, one stream per connection plus one per session.
 //! - `GET` with a WebSocket upgrade carries JSON-RPC text messages in both directions.

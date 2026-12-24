@@ -462,6 +462,33 @@ This feature extends the concrete compatibility proxy only. The core SDK's
 global MCP attachment and proxy-session helpers support v1 and v2 independently,
 as described above.
 
+## Request IDs
+
+A [v2 request ID](https://agentclientprotocol.com/protocol/v2/overview#request-ids)
+is a string or an integer from `-9007199254740991` to `9007199254740991` inclusive.
+Use a string outside this range so peers can distinguish adjacent IDs.
+The SDK rejects an invalid ID with `-32600` (Invalid request) and `id: null`
+before calling the handler. V1 still accepts `null` and the full signed
+64-bit range.
+
+The SDK generates string IDs for outgoing requests. On `Client.v2()`,
+`Agent.v2()`, `Proxy.v2()` and `v2::ConnectionTo`, a request handle's `id()`
+returns a `&v2::schema::RequestId`. Use it to match an elicitation's
+`requestId` or cancel the request. `Dispatch::id()` returns `None` for
+a notification.
+
+The aliases `v2::Responder<T>`, `v2::ResponseRouter<T>`, `v2::SentRequest<T>`,
+`v2::PreparedRequest<T>` and `v2::Dispatch<Req, Notif>` set the protocol
+marker to `V2`. For example, annotate a handler parameter as
+`v2::Responder<v2::schema::PromptResponse>` or let Rust infer its type.
+V1 builders use the `V1` marker.
+
+Low-level `HandleDispatchFrom` and `MatchDispatch` handlers receive handles
+with the default `Raw` marker. Their IDs are `RawJsonRpcId` values. Use
+`into_protocol::<V2>()` to convert a raw handle, for example to call
+`on_proxy_session_start` from a raw router. Every handle exposes the original
+ID through `raw_id()`.
+
 ## Version routing
 
 The SDK handles the `initialize` negotiation at the JSON-RPC boundary:
@@ -486,30 +513,6 @@ The SDK handles the `initialize` negotiation at the JSON-RPC boundary:
   other request closes this window: a later `initialize` is rejected with
   `-32600` on both sides and the connection stays ready. Notifications such as
   `$/cancel_request` do not close it.
-- V2 request ids must be strings or integers. A v2 connection answers a request
-  with a `null` id with `-32600` and `id: null`. V1 connections still accept
-  `null` ids.
-- Since schema 1.13, v2 has its own `v2::schema::RequestId` without a `Null`
-  variant. Request handles carry a protocol marker as their last type
-  parameter: `Responder<T, V2>`, `ResponseRouter<T, V2>`,
-  `SentRequest<T, V2>`, `PreparedRequest<T, V2>` and
-  `Dispatch<Req, Notif, V2>`, named `v2::Responder<T>`,
-  `v2::ResponseRouter<T>`, `v2::SentRequest<T>`, `v2::PreparedRequest<T>` and
-  `v2::Dispatch<Req, Notif>`. Handles from `Client.v2()`, `Agent.v2()`,
-  `Proxy.v2()` and `v2::ConnectionTo` use `V2`, so their `id()` returns a
-  `v2::schema::RequestId`, for example to match an elicitation's `requestId`.
-  It never fails, because the SDK rejects `null` IDs on v2 connections and
-  never assigns `null` itself. v1 builders use `V1`. Low-level
-  `HandleDispatchFrom` and `MatchDispatch` handlers are not tied to a version:
-  they receive handles with the default `Raw` marker, whose `id()` is the
-  version-neutral `RawJsonRpcId`. Convert one to a v2 handle with
-  `into_protocol::<V2>()`, for example to call `on_proxy_session_start` from a
-  raw router. Every handle also has `raw_id()`.
-- Closures registered on a v2 builder that spell out the responder type need
-  the v2 handle: `responder: v2::Responder<schema::PromptResponse>` with
-  `use agent_client_protocol::v2::{self, schema}` (or
-  `Responder<schema::PromptResponse, V2>`). Unannotated
-  closure parameters are inferred.
 - A v2 client advertises protocol v2 as its latest supported version.
 - A v2 client requires a v2 agent. Send initialization with
   `send_initialize` to learn how the agent negotiated: it resolves with
@@ -884,9 +887,9 @@ text; it does not rewrite paths or compute diffs from snippets.
 
 Draft v2 type changes:
 
-- v2 has its own `RequestId`, `Request`, and `Response` types. Request IDs are
-  a string or an integer, never `null`; error responses may still use `null`
-  when the request ID could not be determined.
+- v2 has its own `RequestId`, `Request`, and `Response` types. A
+  [request ID](#request-ids) cannot be `null`. An error response can use
+  `null` when the request ID is invalid or unknown.
 - `AvailableCommand` is a `type`-tagged union. Build commands with
   `AvailableCommand::Command(Command::new(..))` and read them through
   `name()`, `description()`, and `meta()`. Unknown command kinds parse as

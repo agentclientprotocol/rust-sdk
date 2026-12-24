@@ -627,6 +627,18 @@ mod imp {
             self.incoming_request(&RawJsonRpcId::Number(0), message)
         }
 
+        // Check before dispatch so an invalid ID is never copied into a response.
+        pub(crate) fn validate_request_id(&self, id: &RawJsonRpcId) -> Result<(), crate::Error> {
+            if self
+                .mode
+                .is_some_and(|mode| mode.api == ProtocolVersionKind::V2)
+                && !id.is_valid_for_v2()
+            {
+                return Err(crate::jsonrpc::raw_id::invalid_v2_request_id());
+            }
+            Ok(())
+        }
+
         pub(crate) fn incoming_request(
             &self,
             id: &RawJsonRpcId,
@@ -635,13 +647,6 @@ mod imp {
             let Some(mode) = self.mode else {
                 return Ok(message);
             };
-
-            // V2 request ids must be strings or integers. The rejection is
-            // still answered with `id: null`, as for any request whose id
-            // cannot be determined.
-            if mode.api == ProtocolVersionKind::V2 && *id == RawJsonRpcId::Null {
-                return Err(crate::jsonrpc::raw_id::null_v2_request_id());
-            }
 
             if mode.is_incoming_initialize_request(message.method()) {
                 return self.incoming_initialize_request(mode, id, message);
@@ -2108,40 +2113,19 @@ mod imp {
         }
 
         #[test]
-        fn v2_connections_reject_null_request_ids() -> Result<(), crate::Error> {
-            for compat in [
-                ProtocolCompat::new(ProtocolMode::v2_agent()),
-                ProtocolCompat::new(ProtocolMode::v2_proxy()),
-                initialized_v2_agent()?,
-                initialized_v2_client()?,
-            ] {
-                for method in ["initialize", "proxy/initialize", "session/new"] {
-                    let state = initialization_state(&compat);
-                    let error = compat
-                        .incoming_request(
-                            &RawJsonRpcId::Null,
-                            UntypedMessage::new(
-                                method,
-                                v2_initialize_request(ProtocolVersion::V2),
-                            )?,
-                        )
-                        .expect_err("v2 request ids must not be null");
+        fn request_ids_follow_the_connection_version() -> Result<(), crate::Error> {
+            for id in [RawJsonRpcId::Null, RawJsonRpcId::Number(i64::MAX)] {
+                for compat in [
+                    ProtocolCompat::new(ProtocolMode::v2_agent()),
+                    ProtocolCompat::new(ProtocolMode::v2_proxy()),
+                    initialized_v2_agent()?,
+                    initialized_v2_client()?,
+                ] {
+                    let error = compat.validate_request_id(&id).unwrap_err();
                     assert_eq!(i32::from(error.code), -32600);
-                    assert!(error_data(&error).contains("not null"), "{error:?}");
-                    assert_eq!(initialization_state(&compat), state);
-                    assert_eq!(pending_initialize(&compat), None);
                 }
+                ProtocolCompat::new(ProtocolMode::v1_agent()).validate_request_id(&id)?;
             }
-
-            // V1 keeps accepting null ids.
-            let v1_agent = ProtocolCompat::new(ProtocolMode::v1_agent());
-            v1_agent.incoming_request(
-                &RawJsonRpcId::Null,
-                UntypedMessage::new(
-                    "initialize",
-                    serde_json::json!({ "protocolVersion": 1, "clientCapabilities": {} }),
-                )?,
-            )?;
             Ok(())
         }
 

@@ -8,26 +8,21 @@ use crate::v1::schema as v1;
 #[cfg(feature = "unstable_protocol_v2")]
 use crate::v2::schema as v2;
 
-/// A JSON-RPC `id` exactly as it appears on the wire: an integer, a string or
-/// `null`.
+/// The JSON-RPC ID as it appears on the wire.
 ///
-/// This is the ID of [`RawJsonRpcMessage`](crate::RawJsonRpcMessage) and its
-/// requests and responses, whichever ACP version the connection speaks. The
-/// SDK's request handles return it from `raw_id()`; their `id()` returns the
-/// request ID type of their [`Protocol`](crate::Protocol) version. It keeps the wire form: `1`
-/// and `"1"` are different IDs, and integers are kept exactly across the
-/// whole 64-bit signed range, which is the range every ACP schema version
-/// accepts. Other numbers are not valid IDs.
+/// The raw layer and v1 accept `null`, strings and signed 64-bit integers.
+/// The number `1` and the string `"1"` identify different requests.
 ///
-/// `null` is allowed because JSON-RPC allows it, and protocol v1 accepts it
-/// on requests. Protocol v2 does not; the SDK rejects a v2 request with a
-/// `null` ID before dispatch. Error responses to messages whose ID cannot be
-/// read also carry `null`.
+/// V2 accepts strings and integers from `-9007199254740991` to
+/// `9007199254740991` inclusive. Use a string outside this range so
+/// peers can distinguish adjacent IDs. A v2 connection rejects an invalid
+/// ID with `-32600` (Invalid request) and `id: null` before calling the handler.
 ///
-/// It converts losslessly to and from
-/// [`v1::schema::RequestId`](crate::v1::schema::RequestId), and from
-/// `v2::schema::RequestId`. Converting to `v2::schema::RequestId` fails only
-/// for `null`:
+/// Request handles expose this type through `raw_id()`. Their `id()` returns
+/// the ID type of the connection's [protocol](crate::Protocol). Conversion to
+/// [`v1::schema::RequestId`](crate::v1::schema::RequestId) is lossless.
+/// With `unstable_protocol_v2` enabled, use `v2::schema::RequestId::try_from`
+/// to convert a raw ID to a v2 request ID.
 ///
 /// ```
 /// use agent_client_protocol::{RawJsonRpcId, v1::schema};
@@ -47,6 +42,18 @@ pub enum RawJsonRpcId {
     Number(i64),
     /// A string ID.
     Str(String),
+}
+
+impl RawJsonRpcId {
+    /// Returns whether this ID is a string or an integer in the [v2 request ID range](Self).
+    /// An error response can still carry `null` when the request ID is invalid.
+    #[must_use]
+    pub fn is_valid_for_v2(&self) -> bool {
+        matches!(
+            self,
+            Self::Str(_) | Self::Number(-9_007_199_254_740_991..=9_007_199_254_740_991)
+        )
+    }
 }
 
 impl fmt::Display for RawJsonRpcId {
@@ -107,22 +114,21 @@ impl From<v2::RequestId> for RawJsonRpcId {
 impl TryFrom<RawJsonRpcId> for v2::RequestId {
     type Error = crate::Error;
 
-    /// Fails for `null`, which protocol v2 does not allow, with the Invalid
-    /// Request error (`-32600`) the SDK sends for a v2 request with a `null`
-    /// ID.
+    /// Returns `-32600` (Invalid request) for `null` or an integer outside the v2 range.
     fn try_from(id: RawJsonRpcId) -> Result<Self, Self::Error> {
         match id {
-            RawJsonRpcId::Null => Err(null_v2_request_id()),
-            RawJsonRpcId::Number(id) => Ok(Self::Number(id)),
             RawJsonRpcId::Str(id) => Ok(Self::Str(id)),
+            RawJsonRpcId::Number(n) if id.is_valid_for_v2() => Ok(Self::Number(n)),
+            _ => Err(invalid_v2_request_id()),
         }
     }
 }
 
-/// The Invalid Request error for a protocol-v2 request whose ID is `null`.
-pub(crate) fn null_v2_request_id() -> crate::Error {
-    crate::Error::invalid_request()
-        .data("ACP protocol v2 request ids must be a string or an integer, not null")
+pub(super) const INVALID_V2_REQUEST_ID: &str =
+    "ACP v2 request IDs must be strings or safe integers";
+
+pub(crate) fn invalid_v2_request_id() -> crate::Error {
+    crate::Error::invalid_request().data(INVALID_V2_REQUEST_ID)
 }
 
 #[cfg(test)]
@@ -194,17 +200,21 @@ mod tests {
 
     #[cfg(feature = "unstable_protocol_v2")]
     #[test]
-    fn v2_conversions_are_lossless_and_reject_null() {
-        for wire in wire_ids() {
-            let id: RawJsonRpcId = serde_json::from_value(wire.clone()).unwrap();
-            if let Ok(v2_id) = serde_json::from_value::<v2::RequestId>(wire.clone()) {
-                assert_eq!(RawJsonRpcId::from(v2_id.clone()), id);
-                assert_eq!(v2::RequestId::try_from(id).unwrap(), v2_id);
-            } else {
-                assert_eq!(id, RawJsonRpcId::Null);
-                let error = v2::RequestId::try_from(id).unwrap_err();
-                assert_eq!(error.code, crate::ErrorCode::INVALID_REQUEST);
-            }
+    fn v2_conversions_check_the_numeric_range() {
+        for id in [
+            v2::RequestId::Number(9_007_199_254_740_991),
+            v2::RequestId::Str("9007199254740993".into()),
+        ] {
+            let raw = RawJsonRpcId::from(id.clone());
+            assert_eq!(v2::RequestId::try_from(raw).unwrap(), id);
+        }
+        for id in [
+            RawJsonRpcId::Null,
+            RawJsonRpcId::Number(i64::MIN),
+            RawJsonRpcId::Number(i64::MAX),
+        ] {
+            let error = v2::RequestId::try_from(id).unwrap_err();
+            assert_eq!(error.code, crate::ErrorCode::INVALID_REQUEST);
         }
     }
 }

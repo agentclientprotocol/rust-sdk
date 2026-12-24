@@ -271,8 +271,10 @@ impl CorsOptions {
 ///
 /// [`Self::new`] takes a factory that builds one agent component per
 /// connection. The server calls it once for each WebSocket upgrade and for each
-/// `initialize` POST without an `Acp-Connection-Id` header. The component runs
-/// until the client sends `DELETE` or disconnects.
+/// `initialize` POST without an `Acp-Connection-Id` header. If the Agent
+/// rejects that POST, the server returns the JSON-RPC error and closes the
+/// connection. This includes errors with `id: null` for invalid request IDs.
+/// Otherwise the component runs until the client sends `DELETE` or disconnects.
 ///
 /// Use [`Self::with_options`] to configure the endpoint path, browser origins,
 /// the `/health` route, and

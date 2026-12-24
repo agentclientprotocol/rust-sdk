@@ -345,8 +345,8 @@ impl Agent {
     /// gets `-32022` (Unsupported protocol version), as a first request would.
     /// A repeat after any other request or while an initialize is in flight
     /// is rejected with `-32600`. A repeat that fails keeps the previous
-    /// initialization in place. Requests with a `null` id are rejected with
-    /// `-32600`.
+    /// initialization in place. The SDK rejects an invalid
+    /// [request ID](crate::RawJsonRpcId) with `-32600` and `id: null`.
     ///
     /// An initialized agent without a handler for `tool_call/cancel` or
     /// `terminal/cancel` answers them with `-32602` (Invalid params), not
@@ -381,9 +381,9 @@ impl Agent {
     /// v2 implementation answers a repeat requesting v1 with `-32022` listing
     /// only v2, since the connection cannot switch to the v1 API, and the v2
     /// initialization stays in effect. A v1 implementation selects v1 for a
-    /// repeat requesting a newer version. A first `initialize` with a
-    /// `null` id that would select v2 is rejected with `-32600`, like any
-    /// other invalid first request.
+    /// repeat requesting a newer version. If the first `initialize` selects
+    /// v2, the router checks the [request ID](crate::RawJsonRpcId) before
+    /// starting the agent. An invalid ID gets `-32600` and `id: null`.
     ///
     /// A rejected first message, including a version mismatch (`-32022`),
     /// leaves the connection uninitialized and open: the client may send
@@ -636,9 +636,10 @@ fn select_initialize_protocol(
     let requested = serde_json::from_value::<ProtocolVersion>(protocol_version.clone())
         .map_err(|_| invalid_initialize_protocol_version())?;
     let selected = select_configured_protocol(requested, supported)?;
-    // V2 request ids must be strings or integers; v1 still accepts null.
-    if selected == SelectedProtocol::V2 && request.id == RawJsonRpcId::Null {
-        return Err(crate::jsonrpc::raw_id::null_v2_request_id());
+    if selected == SelectedProtocol::V2 && !request.id.is_valid_for_v2() {
+        // The router uses the request ID for its error response.
+        request.id = RawJsonRpcId::Null;
+        return Err(crate::jsonrpc::raw_id::invalid_v2_request_id());
     }
     rewrite_initialize_params(params, requested, selected)?;
 

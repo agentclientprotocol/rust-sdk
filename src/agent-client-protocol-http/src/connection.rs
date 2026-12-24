@@ -1,10 +1,12 @@
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex as StdMutex, Weak},
+    sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
     task::Poll,
 };
 
-use agent_client_protocol::{Channel, RawJsonRpcId, RawJsonRpcMessage, TransportFrame};
+use agent_client_protocol::{
+    Channel, RawJsonRpcId, RawJsonRpcMessage, RawJsonRpcResponse, TransportFrame,
+};
 use futures::{FutureExt, SinkExt, StreamExt};
 use tokio::sync::{Mutex, RwLock, mpsc, watch};
 use tracing::{debug, error, trace};
@@ -197,6 +199,8 @@ impl Drop for OutboundLease {
 }
 
 pub(crate) struct Connection {
+    /// The version selected by the first successful HTTP `initialize`.
+    pub(crate) protocol_version: OnceLock<u64>,
     inbound_tx: mpsc::UnboundedSender<TransportFrame>,
     outbound_rx: Mutex<Option<mpsc::UnboundedReceiver<TransportFrame>>>,
     agent_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -218,9 +222,17 @@ impl Connection {
         route: ResponseRoute,
         method: &str,
     ) {
-        self.outbound_transport
-            .record_pending_route(id, route, method)
-            .await;
+        let OutboundTransport::Http(http) = &self.outbound_transport else {
+            return;
+        };
+        // Errors with a null ID go to the connection stream. They cannot
+        // clear a session route recorded under an invalid request ID.
+        if id == RawJsonRpcId::Null
+            || (self.protocol_version.get() == Some(&2) && !id.is_valid_for_v2())
+        {
+            return;
+        }
+        http.record_pending_route(id, route, method).await;
     }
 
     pub(crate) fn subscribe_connection_stream(&self) -> Option<OutboundLease> {
@@ -320,14 +332,6 @@ impl OutboundTransport {
         Self::WebSocket(WebSocketOutbound::new())
     }
 
-    async fn record_pending_route(&self, id: RawJsonRpcId, route: ResponseRoute, method: &str) {
-        let Self::Http(http) = self else {
-            return;
-        };
-
-        http.record_pending_route(id, route, method).await;
-    }
-
     fn subscribe_connection_stream(&self) -> Option<OutboundLease> {
         match self {
             Self::Http(http) => http.connection_stream.try_acquire(),
@@ -398,17 +402,15 @@ impl HttpOutbound {
     }
 
     async fn record_pending_route(&self, id: RawJsonRpcId, route: ResponseRoute, method: &str) {
-        if let Some(key) = pending_route_key(&id) {
-            self.pending_routes
-                .lock()
-                .await
-                .entry(key)
-                .or_default()
-                .push_back(PendingRoute {
-                    route,
-                    effect: SessionEffect::for_method(method),
-                });
-        }
+        self.pending_routes
+            .lock()
+            .await
+            .entry(id)
+            .or_default()
+            .push_back(PendingRoute {
+                route,
+                effect: SessionEffect::for_method(method),
+            });
     }
 
     fn session_streams(&self) -> std::sync::MutexGuard<'_, SessionStreams> {
@@ -465,16 +467,7 @@ impl HttpOutbound {
                 session_id_from_message(msg)
                     .map(|session_id| self.session_streams().confirm(&session_id))
             }
-            RawJsonRpcMessage::Response(response) => {
-                let pending = match msg.response_id().and_then(pending_route_key) {
-                    Some(key) => {
-                        let mut pending_routes = self.pending_routes.lock().await;
-                        take_pending_route(&mut pending_routes, &key)
-                    }
-                    None => None,
-                };
-                pending.and_then(|pending| self.response_target(response, pending))
-            }
+            RawJsonRpcMessage::Response(response) => self.response_target(response).await,
         };
 
         match target {
@@ -495,14 +488,19 @@ impl HttpOutbound {
     /// to a session with no stream goes there too, so a POST naming an
     /// unknown session allocates nothing and its error still reaches the
     /// client.
-    fn response_target(
-        &self,
-        response: &agent_client_protocol::RawJsonRpcResponse,
-        pending: PendingRoute,
-    ) -> Option<Arc<OutboundMailbox>> {
-        let result = match response {
-            agent_client_protocol::RawJsonRpcResponse::Result { result, .. } => Some(result),
-            agent_client_protocol::RawJsonRpcResponse::Error { .. } => None,
+    async fn response_target(&self, response: &RawJsonRpcResponse) -> Option<Arc<OutboundMailbox>> {
+        let (id, result) = match response {
+            RawJsonRpcResponse::Result { id, result } => (id, Some(result)),
+            RawJsonRpcResponse::Error { id, .. } => (id, None),
+        };
+        let pending = {
+            let mut routes = self.pending_routes.lock().await;
+            let queue = routes.get_mut(id)?;
+            let pending = queue.pop_front()?;
+            if queue.is_empty() {
+                routes.remove(id);
+            }
+            pending
         };
         let mut streams = self.session_streams();
 
@@ -689,6 +687,7 @@ impl ConnectionRegistry {
         };
 
         let connection = Arc::new(Connection {
+            protocol_version: OnceLock::new(),
             inbound_tx,
             outbound_rx: Mutex::new(Some(outbound_rx)),
             agent_handle: Mutex::new(None),
@@ -776,26 +775,6 @@ async fn drain_connection_router(connection: Weak<Connection>) -> Option<Arc<Con
         }
     }
     Some(connection)
-}
-
-fn pending_route_key(id: &RawJsonRpcId) -> Option<RawJsonRpcId> {
-    match id {
-        RawJsonRpcId::Null => None,
-        RawJsonRpcId::Number(_) | RawJsonRpcId::Str(_) => Some(id.clone()),
-    }
-}
-
-fn take_pending_route(
-    pending_routes: &mut HashMap<RawJsonRpcId, VecDeque<PendingRoute>>,
-    key: &RawJsonRpcId,
-) -> Option<PendingRoute> {
-    let routes = pending_routes.get_mut(key)?;
-    let route = routes.pop_front();
-    let remove_entry = routes.is_empty();
-    if remove_entry {
-        pending_routes.remove(key);
-    }
-    route
 }
 
 #[cfg(test)]
