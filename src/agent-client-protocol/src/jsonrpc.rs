@@ -8,6 +8,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::marker::PhantomData;
+use std::num::NonZeroUsize;
 use std::panic::Location;
 use std::pin::pin;
 use std::sync::{
@@ -7405,6 +7406,7 @@ impl<T, P: Protocol> SentRequest<T, P> {
 ///
 /// An `Err` from the incoming stream ends the connection. A stream that decodes bytes itself
 /// should replace invalid UTF-8, as [`ByteStreams`] does, instead of yielding an error for it.
+/// `Lines` does not limit the size of a line, so such a stream should also set its own limit.
 ///
 /// # Use Cases
 ///
@@ -7526,6 +7528,9 @@ where
 /// Incoming bytes that are not valid UTF-8 are replaced with U+FFFD, so a line that contains
 /// them is parsed like any other and does not end the connection.
 ///
+/// An incoming line can be up to 64 MiB by default. A longer line ends the connection with an
+/// error. Use [`with_max_line_size`](Self::with_max_line_size) to change the limit.
+///
 /// # Use Cases
 ///
 /// - **Stdio communication**: Connect to agents or proxies via stdin/stdout
@@ -7562,6 +7567,7 @@ where
 pub struct ByteStreams<OB, IB> {
     outgoing: OB,
     incoming: IB,
+    max_line_size: NonZeroUsize,
 }
 
 impl<OB, IB> ByteStreams<OB, IB>
@@ -7571,7 +7577,22 @@ where
 {
     /// Create a new byte stream transport.
     pub fn new(outgoing: OB, incoming: IB) -> Self {
-        Self { outgoing, incoming }
+        Self {
+            outgoing,
+            incoming,
+            max_line_size: DEFAULT_MAX_LINE_SIZE,
+        }
+    }
+
+    /// Set the maximum size, in bytes, of an incoming line.
+    ///
+    /// Each line carries one JSON-RPC message. The default limit is 64 MiB, not
+    /// counting the `\n` or `\r\n` at the end of the line. A longer line ends the
+    /// connection with an error.
+    #[must_use]
+    pub fn with_max_line_size(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_line_size = bytes;
+        self
     }
 
     fn into_lines(
@@ -7580,16 +7601,27 @@ where
         impl futures::Sink<String, Error = std::io::Error> + Send + 'static,
         impl futures::Stream<Item = std::io::Result<String>> + Send + 'static,
     > {
-        let Self { outgoing, incoming } = self;
+        let Self {
+            outgoing,
+            incoming,
+            max_line_size,
+        } = self;
 
-        let incoming_lines = Box::pin(lossy_lines(incoming));
+        let incoming_lines = Box::pin(lossy_lines(incoming, max_line_size));
         let outgoing_lines = transport_actor::LineWriter::new(outgoing);
 
         Lines::new(outgoing_lines, incoming_lines)
     }
 }
 
+/// The maximum size of an incoming line unless a transport sets its own.
+pub(crate) const DEFAULT_MAX_LINE_SIZE: NonZeroUsize = NonZeroUsize::new(64 * 1024 * 1024).unwrap();
+
 /// Splits `reader` into lines, without their `\n` or `\r\n` endings.
+///
+/// A line of more than `max_line_size` bytes, not counting its ending, is an
+/// [`InvalidData`](std::io::ErrorKind::InvalidData) error. The rest of that
+/// line is not read.
 ///
 /// Bytes that are not valid UTF-8 are replaced with U+FFFD. Reporting them as
 /// a read error would end the connection over one message. A line that is
@@ -7597,16 +7629,21 @@ where
 /// inside a string. Any other line is a [`TransportFrame::Malformed`].
 pub(crate) fn lossy_lines<R>(
     reader: R,
+    max_line_size: NonZeroUsize,
 ) -> impl futures::Stream<Item = std::io::Result<String>> + Send + 'static
 where
     R: AsyncRead + Send + 'static,
 {
-    use futures::AsyncBufReadExt as _;
+    use futures::{AsyncBufReadExt as _, AsyncReadExt as _};
 
+    let max_line_size = max_line_size.get();
+    // Leave room for the longest line ending, `\r\n`.
+    let read_limit = (max_line_size as u64).saturating_add(2);
     let reader = Box::pin(futures::io::BufReader::new(reader));
-    futures::stream::try_unfold(reader, async |mut reader| {
+    futures::stream::try_unfold(reader, move |mut reader| async move {
         let mut line = Vec::new();
-        if reader.read_until(b'\n', &mut line).await? == 0 {
+        let mut limited = (&mut reader).take(read_limit);
+        if limited.read_until(b'\n', &mut line).await? == 0 {
             return Ok::<_, std::io::Error>(None);
         }
         if line.ends_with(b"\n") {
@@ -7614,6 +7651,12 @@ where
             if line.ends_with(b"\r") {
                 line.pop();
             }
+        }
+        if line.len() > max_line_size {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("incoming line exceeds the limit of {max_line_size} bytes"),
+            ));
         }
         let line = String::from_utf8(line).unwrap_or_else(|error| {
             // The line's content may be private, so it is not logged.
@@ -9208,9 +9251,48 @@ mod tests {
 
         let reader = futures::io::Cursor::new(b"crlf\r\n\ninva\xfflid\nno ending".to_vec());
 
-        let lines: Vec<String> = lossy_lines(reader).try_collect().await.unwrap();
+        let lines: Vec<String> = lossy_lines(reader, DEFAULT_MAX_LINE_SIZE)
+            .try_collect()
+            .await
+            .unwrap();
 
         assert_eq!(lines, ["crlf", "", "inva\u{FFFD}lid", "no ending"]);
+    }
+
+    #[tokio::test]
+    async fn lossy_lines_do_not_count_line_endings_toward_the_limit() {
+        use futures::{StreamExt as _, TryStreamExt as _};
+
+        let limit = NonZeroUsize::new(5).unwrap();
+
+        let lines: Vec<String> = lossy_lines(&b"12345\n12345\r\n12345"[..], limit)
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(lines, ["12345"; 3]);
+
+        for oversized in ["123456", "123456\n", "123456\r\n"] {
+            let mut lines = std::pin::pin!(lossy_lines(oversized.as_bytes(), limit));
+            let error = lines.next().await.unwrap().unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        }
+    }
+
+    #[tokio::test]
+    async fn byte_streams_reject_a_line_that_never_ends() {
+        let transport = ByteStreams::new(futures::io::sink(), futures::io::repeat(b'x'))
+            .with_max_line_size(NonZeroUsize::new(64).unwrap());
+
+        let error = crate::UntypedRole
+            .builder()
+            .connect_to(transport)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.data,
+            Some("incoming line exceeds the limit of 64 bytes".into())
+        );
     }
 
     #[test]

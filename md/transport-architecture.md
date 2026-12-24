@@ -148,6 +148,8 @@ Output: mpsc::UnboundedSender<TransportFrame>
 For byte streams:
 
 - Read newline-delimited JSON from stream
+- End the connection with an error if a line exceeds the
+  [size limit](#line-size-limit)
 - Replace bytes that are not valid UTF-8 with U+FFFD, so a line with such a
   byte is one message to parse, not a read failure that ends the connection
 - Parse a single message
@@ -352,6 +354,17 @@ Use cases:
 - Unix domain sockets
 - Any stream-based I/O
 
+#### Line Size Limit
+
+`ByteStreams`, `Stdio`, and `AcpAgent` accept incoming lines of up to 64 MiB,
+not counting the line ending. A longer line ends the connection with an error,
+so a peer cannot exhaust memory by sending a line that never ends. `AcpAgent`
+also kills the agent process.
+
+Call `with_max_line_size` on any of these transports to change the limit. The
+limit applies only to incoming lines. `Lines` receives lines that are already
+split, so the stream you give it must set its own limit.
+
 ### In-Process Channel
 
 For components in the same process, `Channel::duplex()` creates paired
@@ -398,6 +411,8 @@ If a write fails or an unanswered request ends the connection on stdout EOF,
 in that window supplies the connection error, including the stderr tail.
 A successful exit or an expired wait preserves the original error.
 An independent client error, such as a cancelled operation, bypasses this wait.
+So does a failure to read the agent's stdout, for example when a line exceeds
+the [size limit](#line-size-limit).
 
 Dropping the connection future is cancellation and cannot wait, so it kills
 the agent's process group immediately with `SIGKILL`.
