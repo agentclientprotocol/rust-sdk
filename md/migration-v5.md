@@ -141,10 +141,9 @@ Where code compared a v1 request's `id()` with IDs from the raw layer, use
 - `v1::ConnectionTo::send_cancel_request(_to)` takes
   `impl Into<v1::schema::RequestId>` and `v2::ConnectionTo::send_cancel_request(_to)`
   takes `impl Into<v2::schema::RequestId>`, the type their requests' `id()`
-  returns. The v1 change is source-compatible: `RawJsonRpcId` converts into
-  `v1::schema::RequestId`, so v1 calls that pass one still compile. V2 calls
-  that pass a `RawJsonRpcId` must pass a `v2::schema::RequestId` instead, so
-  the v2 methods can no longer send `{"requestId": null}`, which v2 forbids.
+  returns. V1 still accepts a `RawJsonRpcId`. For v2, convert a raw ID with
+  `v2::schema::RequestId::try_from`. The v2 methods return `-32602` (Invalid
+  params) for integers outside the [v2 range](./protocol-v2.md#request-ids).
   The raw `ConnectionTo` methods still take any `RawJsonRpcId`.
 - `Builder::with_v2_protocol_guard` (`unstable_protocol_v2`) is removed. A
   builder that needs the v2 guard is `Client.v2()` or `Agent.v2()`; code that
@@ -653,8 +652,9 @@ pub enum RawJsonRpcId {
 ```
 
 It has the same variants, serialization, `Display`, `Hash` and ordering as
-`v1::schema::RequestId`, so IDs are sent on the wire exactly as before: `1`
-and `"1"` stay distinct, and integers keep the full 64-bit signed range.
+`v1::schema::RequestId`. The raw layer preserves the full signed 64-bit range
+and keeps `1` and `"1"` distinct. [V2 request IDs](./protocol-v2.md#request-ids)
+are strings or integers from `-9007199254740991` to `9007199254740991` inclusive.
 
 ### What changed
 
@@ -693,11 +693,11 @@ let mut pending: HashMap<RawJsonRpcId, Route> = HashMap::new();
 pending.insert(responder.raw_id().clone(), route);
 ```
 
-Where a schema type needs a request ID, such as `v1::CancelRequestNotification`
-or an elicitation's `requestId`, convert. `RawJsonRpcId` converts losslessly to
-and from `v1::RequestId`, and from `v2::RequestId`. Converting to
-`v2::RequestId` fails only for `null`, with the same Invalid Request error
-(`-32600`) a v2 connection sends for a `null` request ID:
+Convert a raw ID to the type the schema expects, for example when sending
+a cancellation or matching an elicitation's `requestId`. Conversions between
+`RawJsonRpcId` and `v1::RequestId` are lossless, as is conversion from
+`v2::RequestId`. Converting to `v2::RequestId` returns `-32600` (Invalid
+request) for `null` or an integer outside the v2 range.
 
 ```rust,ignore
 let raw_id = RawJsonRpcId::from(cancel.request_id);
@@ -718,9 +718,9 @@ marker selects the type that `id()` returns:
 | `V1` | typed handlers on `Client.v1()`, `Agent.v1()`, `Proxy.v1()`; `v1::ConnectionTo` | `&v1::schema::RequestId` |
 | `V2` (`unstable_protocol_v2`) | typed handlers on `Client.v2()`, `Agent.v2()`, `Proxy.v2()`; `v2::ConnectionTo` | `&v2::schema::RequestId` |
 
-`Dispatch::id()` returns an `Option` of the same type. A `V2` `id()` never
-fails: the SDK rejects `null` request IDs on v2 connections and never assigns
-`null` itself.
+`Dispatch::id()` returns an `Option` of the same type. A `V2` handle's `id()`
+never fails. The SDK validates incoming request IDs before dispatch and
+assigns string IDs to outgoing requests.
 
 Every handle also has `raw_id()`, which returns the ID as a `&RawJsonRpcId`
 whatever the marker (`Option<&RawJsonRpcId>` on `Dispatch`).
@@ -817,10 +817,9 @@ fn send(session: &ActiveSession<Agent>) -> SentRequest<v2::PromptResponse> { ...
 
 `Responder`, `ResponseRouter`, `SentRequest`, `PreparedRequest` and
 `Dispatch` with the `Raw` marker convert to a typed marker with
-`into_protocol`. Only the ID's type changes. It fails
-only for a `null` ID on `V2`, with the Invalid Request error (`-32600`) a v2
-connection sends for such a request; a request received on a v2 connection
-never has one. Any handle converts back with the infallible `into_raw`:
+`into_protocol`. Only the ID's type changes. Conversion to `V2` returns
+`-32600` (Invalid request) for `null` or an integer outside the v2 range.
+Use `into_raw` to convert any handle back. This always succeeds.
 
 ```rust,ignore
 MatchDispatchFrom::new(message, &cx)

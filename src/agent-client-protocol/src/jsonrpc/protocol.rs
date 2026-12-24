@@ -215,9 +215,8 @@ impl Protocol for V1 {
 
 /// ACP protocol version 2.
 ///
-/// See [`Protocol`]. Request IDs on v2 connections are never `null`: the SDK
-/// rejects such requests before dispatch, so `id()` on a `V2` handle is
-/// infallible.
+/// The SDK checks [request IDs](crate::RawJsonRpcId) before dispatch, so
+/// `id()` on a `V2` handle is infallible. See [`Protocol`].
 #[cfg(feature = "unstable_protocol_v2")]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct V2;

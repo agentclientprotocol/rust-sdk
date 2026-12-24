@@ -1540,7 +1540,7 @@ async fn v2_agent_rejects_invalid_request_ids_on_the_wire() -> Result<(), Error>
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn protocol_router_rejects_null_request_id_on_v2_route() -> Result<(), Error> {
+async fn protocol_router_rejects_invalid_request_ids_on_v2_route() -> Result<(), Error> {
     let started = Arc::new(AtomicBool::new(false));
     let started_flag = Arc::clone(&started);
     let agent = Agent
@@ -1558,16 +1558,21 @@ async fn protocol_router_rejects_null_request_id_on_v2_route() -> Result<(), Err
     let (mut channel, driver) = ConnectTo::<Client>::into_channel_and_future(agent);
     let task = tokio::spawn(driver.expect("router owns a connection driver"));
 
-    let response = raw_v2_response(
-        &mut channel,
+    for id in [
         RawJsonRpcId::Null,
-        "initialize",
-        json_value(v2_initialize_request(ProtocolVersion::V2))?,
-    )
-    .await?;
-    assert_eq!(response["id"], Value::Null, "{response}");
-    assert_eq!(response["error"]["code"], -32600, "{response}");
-    assert!(!started.load(Ordering::SeqCst));
+        RawJsonRpcId::Number(9_007_199_254_740_993),
+    ] {
+        let response = raw_v2_response(
+            &mut channel,
+            id,
+            "initialize",
+            json_value(v2_initialize_request(ProtocolVersion::V2))?,
+        )
+        .await?;
+        assert_eq!(response["id"], Value::Null, "{response}");
+        assert_eq!(response["error"]["code"], -32600, "{response}");
+        assert!(!started.load(Ordering::SeqCst));
+    }
     task.abort();
 
     // V1 routes keep accepting null ids.
@@ -2957,6 +2962,10 @@ async fn v2_client_can_cancel_request_by_its_v2_id() -> Result<(), Error> {
                 .await?;
 
             let request = cx.send_request(v2::NewSessionRequest::new(cwd()?));
+            let error = cx
+                .send_cancel_request(v2::RequestId::Number(1 << 53))
+                .unwrap_err();
+            assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
             // The typed connection takes the v2 ID that `id()` returns.
             let id: v2::RequestId = request.id().clone();
             cx.send_cancel_request(id)?;
@@ -3181,7 +3190,7 @@ async fn v1_responder_keeps_null_request_ids() -> Result<(), Error> {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn raw_responders_convert_to_v2_responders_unless_the_id_is_null() -> Result<(), Error> {
+async fn raw_responders_check_the_id_when_converting_to_v2() -> Result<(), Error> {
     let converted = Arc::new(std::sync::Mutex::new(Vec::new()));
     let agent = Builder::new(Agent).on_receive_request(
         {

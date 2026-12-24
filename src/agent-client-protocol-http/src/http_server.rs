@@ -97,8 +97,23 @@ pub(crate) async fn handle_post(
                 )
                     .into_response();
             };
-            if let Some(initialize_failed) = initialize_response_failed(&frame, &initialize_id) {
-                break (frame, initialize_failed);
+            if let TransportFrame::Single(RawJsonRpcMessage::Response(response)) = &frame {
+                match response {
+                    RpcResponse::Result { id, result } if id == &initialize_id => {
+                        if let Some(version) = result["protocolVersion"].as_u64() {
+                            let _ = connection.protocol_version.set(version);
+                        }
+                        break (frame, false);
+                    }
+                    // Only initialize is in flight. If its ID was invalid,
+                    // the Agent answers with `id: null`.
+                    RpcResponse::Error { id, .. }
+                        if id == &initialize_id || *id == RawJsonRpcId::Null =>
+                    {
+                        break (frame, true);
+                    }
+                    _ => {}
+                }
             }
 
             // The agent may emit a callback or notification before it answers
@@ -178,31 +193,6 @@ fn initial_initialize_request(frame: &TransportFrame) -> Option<&RawJsonRpcId> {
         unreachable!("initialize messages are requests");
     };
     Some(&request.id)
-}
-
-fn initialize_response_failed(
-    frame: &TransportFrame,
-    initialize_id: &RawJsonRpcId,
-) -> Option<bool> {
-    fn response_failed(message: &RawJsonRpcMessage, initialize_id: &RawJsonRpcId) -> Option<bool> {
-        match message {
-            RawJsonRpcMessage::Response(RpcResponse::Result { id, .. }) if id == initialize_id => {
-                Some(false)
-            }
-            RawJsonRpcMessage::Response(RpcResponse::Error { id, .. }) if id == initialize_id => {
-                Some(true)
-            }
-            RawJsonRpcMessage::Request(_)
-            | RawJsonRpcMessage::Notification(_)
-            | RawJsonRpcMessage::Response(_) => None,
-        }
-    }
-
-    match frame {
-        TransportFrame::Single(message) => response_failed(message, initialize_id),
-        // Malformed and any other non-message frames are not responses.
-        _ => None,
-    }
 }
 
 fn prepare_message_route(
@@ -440,9 +430,7 @@ fn post_body_too_large_response() -> Response {
 mod tests {
     use std::sync::Arc;
 
-    use agent_client_protocol::{
-        Channel, ConnectionDriver, RawJsonRpcId, RawJsonRpcMessage, TransportFrame,
-    };
+    use agent_client_protocol::{Channel, ConnectionDriver, RawJsonRpcMessage, TransportFrame};
     use futures::StreamExt;
     use serde_json::json;
     use tokio::{
@@ -476,31 +464,6 @@ mod tests {
                     }
                 }
                 Ok(())
-            });
-
-            (transport, Some(future))
-        }
-    }
-
-    struct RejectingInitializeAgentFactory;
-
-    impl AgentFactory for RejectingInitializeAgentFactory {
-        fn spawn_agent(&self) -> (Channel, Option<ConnectionDriver>) {
-            let (mut agent, transport) = Channel::duplex();
-            let future = ConnectionDriver::new(async move {
-                if let Some(TransportFrame::Single(RawJsonRpcMessage::Request(request))) =
-                    agent.rx.next().await
-                {
-                    agent
-                        .tx
-                        .unbounded_send(TransportFrame::Single(RawJsonRpcMessage::response(
-                            request.id,
-                            Err(agent_client_protocol::Error::invalid_request()
-                                .data("initialize rejected")),
-                        )))
-                        .unwrap();
-                }
-                std::future::pending::<agent_client_protocol::Result<()>>().await
             });
 
             (transport, Some(future))
@@ -591,40 +554,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_error_response_rejects_connection() {
-        let registry = Arc::new(ConnectionRegistry::new(Arc::new(
-            RejectingInitializeAgentFactory,
-        )));
-        let body = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {}
-        })
-        .to_string();
-        let request = Request::builder()
-            .method("POST")
-            .uri("/acp")
-            .header(header::CONTENT_TYPE, JSON_MIME_TYPE)
-            .body(Body::from(body))
-            .unwrap();
+    async fn failed_initialize_returns_the_error_and_closes_the_connection() {
+        let registry = Arc::new(ConnectionRegistry::new(Arc::new(|| {
+            agent_client_protocol::Agent.v2()
+        })));
+        // A valid ID survives an error in the params. An invalid ID cannot be echoed.
+        for (id, expected_id, code) in [
+            (1_i64, json!(1), -32602),
+            (9_007_199_254_740_993, json!(null), -32600),
+        ] {
+            let body = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "initialize",
+                "params": {}
+            });
+            let request = Request::builder()
+                .method("POST")
+                .uri("/acp")
+                .header(header::CONTENT_TYPE, JSON_MIME_TYPE)
+                .body(Body::from(body.to_string()))
+                .unwrap();
 
-        let response = handle_post(State(registry.clone()), request).await;
-
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(response.headers().get(HEADER_CONNECTION_ID).is_none());
-        assert_eq!(registry.len().await, 0);
-        let body = axum::body::to_bytes(response.into_body(), 1024)
+            let response = timeout(
+                Duration::from_secs(5),
+                handle_post(State(registry.clone()), request),
+            )
             .await
-            .unwrap();
-        let message = serde_json::from_slice::<RawJsonRpcMessage>(&body).unwrap();
-        assert!(matches!(
-            message,
-            RawJsonRpcMessage::Response(RpcResponse::Error {
-                id: RawJsonRpcId::Number(1),
-                ..
-            })
-        ));
+            .expect("initialize should return the Agent's error");
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(response.headers().get(HEADER_CONNECTION_ID).is_none());
+            assert_eq!(registry.len().await, 0);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            let response = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+            assert_eq!(response.get("id"), Some(&expected_id));
+            assert_eq!(response["error"]["code"], code);
+        }
     }
 
     #[tokio::test]

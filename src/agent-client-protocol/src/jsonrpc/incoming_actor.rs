@@ -154,22 +154,20 @@ pub(super) async fn incoming_protocol_actor<Counterpart: Role>(
             }
 
             IncomingProtocolMsg::Transport(frame) => {
-                if let Some((message, destination)) = frame_entry(frame) {
+                if let Some(message) = message_from_frame(frame, &protocol_compat) {
                     match message {
                         Ok(RawJsonRpcMessage::Request(request)) => {
                             tracing::trace!(method = %request.method, id = ?request.id, "Handling request");
                             let request_method = request.method.to_string();
                             let request_id = request.id.clone();
-                            let destination = destination
-                                .expect("every incoming request has a response destination");
+                            let destination = ResponseDestination::individual();
                             match dispatch_from_message(
                                 connection,
                                 request.method,
                                 request.params,
-                                Some(request.id),
+                                Some((request.id, destination.clone())),
                                 &protocol_compat,
                                 &request_cancellations,
-                                Some(destination.clone()),
                             ) {
                                 Ok(dispatches) => {
                                     for dispatch in dispatches {
@@ -209,7 +207,6 @@ pub(super) async fn incoming_protocol_actor<Counterpart: Role>(
                                 None,
                                 &protocol_compat,
                                 &request_cancellations,
-                                None,
                             ) {
                                 Ok(dispatches) => {
                                     for dispatch in dispatches {
@@ -305,11 +302,12 @@ pub(super) async fn incoming_protocol_actor<Counterpart: Role>(
                                 error = ?crate::util::redacted_error(error.code),
                                 "Invalid transport input, sending error response"
                             );
-                            let destination = destination
-                                .expect("invalid request input has a response destination");
                             send_raw_message(
                                 &connection.message_tx,
-                                OutgoingMessage::UncorrelatedErrorResponse { error, destination },
+                                OutgoingMessage::UncorrelatedErrorResponse {
+                                    error,
+                                    destination: ResponseDestination::individual(),
+                                },
                             )?;
                         }
                     }
@@ -387,44 +385,36 @@ enum IncomingProtocolMsg<Counterpart: Role> {
     DynamicHandler(DynamicHandlerMessage<Counterpart>),
 }
 
-/// The message carried by one transport frame and where its response goes.
-///
-/// A malformed response-shaped value is dropped. Any other malformed value,
-/// including an unsupported JSON-RPC batch array, is answered with its error.
-fn frame_entry(
+/// Drop malformed responses. Other invalid messages get an error with a null ID.
+fn message_from_frame(
     frame: TransportFrame,
-) -> Option<(
-    Result<RawJsonRpcMessage, crate::Error>,
-    Option<ResponseDestination>,
-)> {
+    protocol: &ProtocolCompat,
+) -> Option<Result<RawJsonRpcMessage, crate::Error>> {
     match frame {
-        TransportFrame::Single(message) => {
-            let destination = matches!(&message, RawJsonRpcMessage::Request(_))
-                .then(ResponseDestination::individual);
-            Some((Ok(message), destination))
+        TransportFrame::Single(RawJsonRpcMessage::Request(request)) => Some(
+            protocol
+                .validate_request_id(&request.id)
+                .map(|()| RawJsonRpcMessage::Request(request)),
+        ),
+        TransportFrame::Single(message) => Some(Ok(message)),
+        TransportFrame::Malformed { raw, error } => {
+            (!raw_is_response_only_shape(&raw)).then_some(Err(error))
         }
-        TransportFrame::Malformed { raw, error } => (!raw_is_response_only_shape(&raw))
-            .then(|| (Err(error), Some(ResponseDestination::individual()))),
     }
 }
 
-/// Dispatches a JSON-RPC request to the handler.
-/// Report an error back to the server if it does not get handled.
 fn dispatch_from_message<Counterpart: Role>(
     connection: &ConnectionTo<Counterpart>,
     method: std::sync::Arc<str>,
     params: Option<RawJsonRpcParams>,
-    id: Option<RawJsonRpcId>,
+    request: Option<(RawJsonRpcId, ResponseDestination)>,
     protocol_compat: &ProtocolCompat,
     request_cancellations: &super::RequestCancellationRegistry,
-    response_destination: Option<ResponseDestination>,
 ) -> Result<Vec<Dispatch>, crate::Error> {
     let message = UntypedMessage::new(&method, crate::jsonrpc::params_from_transport(params))
         .expect("well-formed JSON");
 
-    if let Some(id) = id {
-        let response_destination =
-            response_destination.expect("incoming requests always have a response destination");
+    if let Some((id, destination)) = request {
         let message = protocol_compat.incoming_request(&id, message)?;
         Ok(vec![Dispatch::Request(
             message,
@@ -434,11 +424,10 @@ fn dispatch_from_message<Counterpart: Role>(
                 method.to_string(),
                 id,
                 request_cancellations,
-                response_destination,
+                destination,
             ),
         )])
     } else {
-        debug_assert!(response_destination.is_none());
         Ok(protocol_compat
             .incoming_notification(message)?
             .into_iter()

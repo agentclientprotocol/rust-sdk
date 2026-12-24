@@ -2,7 +2,11 @@
 
 `agent-client-protocol-http` exposes ACP agents over one `/acp` endpoint.
 
-- `POST /acp` with `initialize` and no `Acp-Connection-Id` creates a connection and returns its `Acp-Connection-Id`.
+- `POST /acp` with `initialize` and no `Acp-Connection-Id` opens a connection.
+  The server returns its ID in that header on success. If the Agent rejects
+  the request, the server returns the error and closes the connection.
+  An invalid [v2 request ID](./protocol-v2.md#request-ids) produces `-32600`
+  (Invalid request) with `id: null`.
 - Later `POST /acp` requests carry that `Acp-Connection-Id`, and so does a repeated `initialize`. Session-scoped requests also carry `Acp-Session-Id` or `params.sessionId`.
 - `GET /acp` with `Accept: text/event-stream` streams agent messages over SSE. Use a connection-level stream for connection-scoped messages and per-session streams for session-scoped messages.
 - `GET /acp` with a WebSocket upgrade carries JSON-RPC text messages in both directions.

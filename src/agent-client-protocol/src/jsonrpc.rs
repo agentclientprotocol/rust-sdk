@@ -4913,11 +4913,9 @@ impl<T: JsonRpcResponse, P: Protocol> Responder<T, P> {
         &self.method
     }
 
-    /// ID of the incoming request, as this responder's protocol version
-    /// types it.
+    /// The incoming request ID for this responder's [protocol version](crate::Protocol).
     ///
-    /// On a [`V2`](crate::Protocol) responder this is never `null`: the SDK
-    /// rejects v2 requests with a `null` ID before dispatch.
+    /// V2 connections check the [request ID](crate::RawJsonRpcId) before dispatch.
     #[must_use]
     pub fn id(&self) -> &P::RequestId {
         self.id.typed()
@@ -5079,7 +5077,8 @@ impl<T: JsonRpcResponse> Responder<T, Raw> {
     ///
     /// # Errors
     ///
-    /// Returns Invalid request (`-32600`) if the ID is `null` and `Q` is v2.
+    /// When `Q` is v2, returns `-32600` (Invalid request) for `null` or an
+    /// integer outside the [v2 request ID range](crate::RawJsonRpcId).
     /// A v2 connection rejects such requests before dispatch. On conversion
     /// failure the responder is dropped, which answers the request with an error.
     ///
@@ -5340,8 +5339,8 @@ impl<T: JsonRpcResponse> ResponseRouter<T, Raw> {
     ///
     /// # Errors
     ///
-    /// Fails only for an ID that `Q` rejects. The SDK never assigns `null`
-    /// to outgoing requests, so its routers convert to every protocol marker.
+    /// Fails only for an ID that `Q` rejects. The SDK assigns string IDs to
+    /// outgoing requests, so its routers convert to every protocol marker.
     pub fn into_protocol<Q: Protocol>(self) -> Result<ResponseRouter<T, Q>, crate::Error> {
         self.retag()
     }
@@ -5594,8 +5593,7 @@ impl<Req: JsonRpcRequest, Notif: JsonRpcNotification, P: Protocol> Dispatch<Req,
 
     /// The same dispatch with request handles for protocol `Q`.
     ///
-    /// Fails only for a request whose `null` ID `Q` does not allow, which
-    /// cannot happen for a message received on a connection that speaks `Q`.
+    /// Fails only for a request with an ID that `Q` rejects.
     pub(crate) fn retag<Q: Protocol>(self) -> Result<Dispatch<Req, Notif, Q>, crate::Error> {
         Ok(match self {
             Dispatch::Request(request, responder) => Dispatch::Request(request, responder.retag()?),
@@ -5648,9 +5646,8 @@ impl<Req: JsonRpcRequest, Notif: JsonRpcNotification> Dispatch<Req, Notif, Raw> 
     ///
     /// # Errors
     ///
-    /// See [`Responder::into_protocol`]: this fails only for a request whose
-    /// `null` ID `Q` does not allow, with the Invalid Request error
-    /// (`-32600`).
+    /// Returns `-32600` (Invalid request) if `Q` rejects the request ID.
+    /// See [`Responder::into_protocol`].
     pub fn into_protocol<Q: Protocol>(self) -> Result<Dispatch<Req, Notif, Q>, crate::Error> {
         self.retag()
     }
@@ -6203,8 +6200,8 @@ impl<T> PreparedRequest<T, Raw> {
     ///
     /// # Errors
     ///
-    /// Fails only for an ID that `Q` rejects. IDs reserved by the SDK are
-    /// never `null` and convert to every protocol marker.
+    /// Fails only for an ID that `Q` rejects. The SDK reserves string IDs
+    /// that convert to every protocol marker.
     pub fn into_protocol<Q: Protocol>(self) -> Result<PreparedRequest<T, Q>, crate::Error> {
         Ok(PreparedRequest {
             sent: self.sent.into_protocol()?,
@@ -6837,8 +6834,8 @@ impl<T> SentRequest<T, Raw> {
     ///
     /// # Errors
     ///
-    /// Fails only for an ID that `Q` rejects. The SDK never assigns `null`
-    /// to outgoing requests, so its request handles convert to every marker.
+    /// Fails only for an ID that `Q` rejects. The SDK assigns string IDs to
+    /// outgoing requests, so its request handles convert to every marker.
     pub fn into_protocol<Q: Protocol>(self) -> Result<SentRequest<T, Q>, crate::Error> {
         let id = self.id.clone().into_protocol()?;
         Ok(self.retag_id(|_| id))

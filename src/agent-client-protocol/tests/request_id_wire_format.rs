@@ -20,18 +20,27 @@ use serde_json::{Value, json};
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// IDs that every protocol version accepts, as written on the wire.
-const IDS: &[&str] = &[
+const SHARED_IDS: &[&str] = &[
     "0",
     "1",
     "-1",
-    // Above 2^53, so a round trip through `f64` would change it.
-    "9007199254740993",
-    "9223372036854775807",
-    "-9223372036854775808",
+    "-9007199254740991",
+    "9007199254740991",
+    r#""9007199254740993""#,
     r#""1""#,
     r#""""#,
     r#""req-1""#,
     r#""ünïcødé \"quoted\"""#,
+];
+
+/// V1 preserves the entire signed 64-bit range. V2 rejects these IDs.
+const V1_ONLY_IDS: &[&str] = &[
+    "null",
+    "-9007199254740992",
+    "9007199254740992",
+    "9007199254740993",
+    "9223372036854775807",
+    "-9223372036854775808",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonRpcRequest)]
@@ -168,24 +177,20 @@ async fn v1_request_ids_round_trip_byte_for_byte() {
         "{response}"
     );
 
-    for id in IDS.iter().copied().chain(["null"]) {
+    for id in SHARED_IDS.iter().chain(V1_ONLY_IDS) {
         assert_eq!(
             peer.request(id, "_test/echo", &json!({})).await,
             format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#),
         );
-    }
-    for id in IDS.iter().copied().chain(["null"]) {
         peer.callback(id).await;
     }
 
-    assert_out_of_range_ids_are_rejected(&mut peer).await;
+    assert_invalid_numeric_ids_are_rejected(&mut peer).await;
     peer.finish().await;
 }
 
-/// Integers outside the 64-bit signed range and fractional numbers are not
-/// accepted as IDs. The message is answered as an invalid request with
-/// `id: null`, because its ID cannot be represented.
-async fn assert_out_of_range_ids_are_rejected(peer: &mut WirePeer) {
+/// Both versions reject fractions and integers outside the signed 64-bit range.
+async fn assert_invalid_numeric_ids_are_rejected(peer: &mut WirePeer) {
     for id in ["9223372036854775808", "-9223372036854775809", "1.5"] {
         let response = peer.request(id, "_test/echo", &json!({})).await;
         assert!(
@@ -202,13 +207,11 @@ mod v2_connection {
     use serde_json::json;
 
     use super::{
-        CallbackRequest, EchoRequest, EchoResponse, IDS, WirePeer,
-        assert_out_of_range_ids_are_rejected,
+        CallbackRequest, EchoRequest, EchoResponse, SHARED_IDS, V1_ONLY_IDS, WirePeer,
+        assert_invalid_numeric_ids_are_rejected,
     };
 
-    /// Request IDs a v2 peer chooses come back exactly as sent, IDs the
-    /// agent chooses match the peer's responses, and a `null` request ID is
-    /// rejected with `id: null`.
+    /// Valid IDs round trip unchanged. Invalid IDs get an error with `id: null`.
     #[tokio::test(flavor = "current_thread")]
     async fn v2_request_ids_round_trip_byte_for_byte() {
         let mut peer = WirePeer::connect(
@@ -249,22 +252,23 @@ mod v2_connection {
             "{response}"
         );
 
-        for &id in IDS {
+        for &id in SHARED_IDS {
             assert_eq!(
                 peer.request(id, "_test/echo", &json!({})).await,
                 format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#),
             );
-        }
-        for &id in IDS {
             peer.callback(id).await;
         }
 
-        assert_eq!(
-            peer.request("null", "_test/echo", &json!({})).await,
-            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request","data":"ACP protocol v2 request ids must be a string or an integer, not null"}}"#,
-        );
+        for id in V1_ONLY_IDS {
+            assert_eq!(
+                peer.request(id, "_test/echo", &json!({})).await,
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request","data":"ACP v2 request IDs must be strings or safe integers"}}"#,
+                "ID {id}"
+            );
+        }
 
-        assert_out_of_range_ids_are_rejected(&mut peer).await;
+        assert_invalid_numeric_ids_are_rejected(&mut peer).await;
         peer.finish().await;
     }
 }
