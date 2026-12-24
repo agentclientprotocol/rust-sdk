@@ -275,6 +275,8 @@ impl CorsOptions {
 /// rejects that POST, the server returns the JSON-RPC error and closes the
 /// connection. This includes errors with `id: null` for invalid request IDs.
 /// Otherwise the component runs until the client sends `DELETE` or disconnects.
+/// If the component ends first, the server closes the WebSocket with code
+/// `1000`, or `1011` if the component returned an error.
 ///
 /// Use [`Self::with_options`] to configure the endpoint path, browser origins,
 /// the `/health` route, and
@@ -458,15 +460,15 @@ async fn handle_get(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::{Channel, RawJsonRpcMessage, TransportFrame};
+    use agent_client_protocol::{Agent, Channel, Error, RawJsonRpcMessage, TransportFrame};
     use async_tungstenite::{
         WebSocketStream,
         tokio::{ConnectStream, connect_async},
         tungstenite::{
             Message,
             protocol::frame::{
-                Frame,
-                coding::{Data, OpCode},
+                CloseFrame, Frame,
+                coding::{CloseCode, Data, OpCode},
             },
         },
     };
@@ -616,6 +618,48 @@ mod tests {
             .with_max_websocket_frame_size(NonZeroUsize::new(128).unwrap());
         check_websocket_limits(options.clone(), &[128], Some(&[129])).await;
         check_websocket_limits(options, &[128, 128], Some(&[128, 128, 1])).await;
+    }
+
+    struct ExitingAgent(Result<(), Error>);
+
+    impl ConnectTo<Client> for ExitingAgent {
+        fn connect_to(
+            self,
+            _client: impl ConnectTo<Agent>,
+        ) -> impl Future<Output = Result<(), Error>> {
+            std::future::ready(self.0)
+        }
+    }
+
+    #[tokio::test]
+    async fn websocket_close_frame_tells_whether_the_agent_failed() {
+        for (result, code, reason) in [
+            (Ok(()), CloseCode::Normal, "agent exited"),
+            (
+                Err(Error::internal_error()),
+                CloseCode::Error,
+                "agent failed",
+            ),
+        ] {
+            let server = AcpHttpServer::new(move || ExitingAgent(result.clone()));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let router = server.into_router();
+            let server_task =
+                tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+            let (mut client, _) = connect_async(format!("ws://{addr}/acp")).await.unwrap();
+            let message = timeout(Duration::from_secs(5), client.next())
+                .await
+                .expect("the server should close the WebSocket");
+
+            let expected = CloseFrame {
+                code,
+                reason: reason.into(),
+            };
+            assert_eq!(message.unwrap().unwrap(), Message::Close(Some(expected)));
+            server_task.abort();
+        }
     }
 
     #[test]
