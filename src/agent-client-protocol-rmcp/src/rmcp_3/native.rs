@@ -3,14 +3,11 @@
 use super::McpRequestAttribution;
 use ::rmcp_3 as rmcp;
 use acp::{
-    Role,
+    BoxFuture, Role,
     mcp_server::{McpOutcome, McpRequest, McpRequestContext},
 };
 use agent_client_protocol as acp;
-use futures::{
-    channel::oneshot,
-    future::{BoxFuture, Either},
-};
+use futures::{channel::oneshot, future::Either};
 use rmcp::{
     RoleServer, Service,
     model::{ClientJsonRpcMessage, GetExtensions, JsonRpcMessage, ServerJsonRpcMessage},
@@ -35,9 +32,8 @@ impl<S: Service<RoleServer>> Service<RoleServer> for OperationService<S> {
         &self,
         request: <RoleServer as service::ServiceRole>::PeerReq,
         context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<<RoleServer as service::ServiceRole>::Resp, rmcp::ErrorData>>
-    + Send
-    + '_ {
+    ) -> impl Future<Output = Result<<RoleServer as service::ServiceRole>::Resp, rmcp::ErrorData>> + '_
+    {
         let (done, completion) = oneshot::channel();
         self.completions
             .lock()
@@ -58,7 +54,7 @@ impl<S: Service<RoleServer>> Service<RoleServer> for OperationService<S> {
         &self,
         notification: <RoleServer as service::ServiceRole>::PeerNot,
         context: NotificationContext<RoleServer>,
-    ) -> impl Future<Output = Result<(), rmcp::ErrorData>> + Send + '_ {
+    ) -> impl Future<Output = Result<(), rmcp::ErrorData>> + '_ {
         let (done, completion) = oneshot::channel();
         self.completions
             .lock()

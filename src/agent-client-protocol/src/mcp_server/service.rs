@@ -7,11 +7,12 @@ use std::sync::{
 
 use futures::{
     channel::oneshot,
-    future::{BoxFuture, FutureExt, Shared},
+    future::{self, FutureExt, Shared},
 };
 use serde_json::{Map, Value};
 
 use super::{McpAdmission, McpConnectionTo, McpRejection};
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync, dyn_maybe_send_sync};
 use crate::{
     Error, RequestCancellation, Role,
     v1::schema::{McpError, McpRequestId, McpServerAcpId, SessionId, ToolCallId},
@@ -35,9 +36,9 @@ pub enum McpOutcome {
     Error(McpError),
 }
 
-type Notify = dyn Fn(String, Option<Map<String, Value>>) -> BoxFuture<'static, Result<(), Error>>
-    + Send
-    + Sync;
+type Notify = dyn_maybe_send_sync!(
+    Fn(String, Option<Map<String, Value>>) -> BoxFuture<'static, Result<(), Error>>
+);
 
 /// Cancellation from the caller, provider removal, or connection shutdown.
 #[derive(Clone)]
@@ -48,7 +49,8 @@ pub struct McpOperationCancellation {
 struct CancellationState {
     cancelled: AtomicBool,
     sender: Mutex<Option<oneshot::Sender<()>>>,
-    signal: Shared<BoxFuture<'static, ()>>,
+    // Never holds application state, so it is `Send` on every target.
+    signal: Shared<future::BoxFuture<'static, ()>>,
 }
 
 impl std::fmt::Debug for McpOperationCancellation {
@@ -203,7 +205,7 @@ impl<Counterpart: Role> McpRequestContext<Counterpart> {
 }
 
 /// Reusable MCP application state with owned invocation futures.
-pub trait McpService<Counterpart: Role>: Send + Sync + 'static {
+pub trait McpService<Counterpart: Role>: MaybeSend + MaybeSync + 'static {
     /// Decides, before [`execute`](Self::execute) is called, whether a
     /// request is admitted. The default admits every request.
     ///

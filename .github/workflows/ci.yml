@@ -47,7 +47,7 @@ jobs:
           cargo check -p agent-client-protocol -p agent-client-protocol-rmcp --lib --target wasm32-wasip1 --all-features --locked
           cargo check -p agent-client-protocol -p agent-client-protocol-rmcp --lib --target wasm32-wasip2 --all-features --locked
           cargo check -p agent-client-protocol --lib --target wasm32-unknown-unknown --features wasm_js --locked
-          cargo check -p agent-client-protocol --lib --target wasm32-unknown-unknown --all-features --locked
+          cargo check -p agent-client-protocol -p agent-client-protocol-rmcp --lib --target wasm32-unknown-unknown --all-features --locked
 
   build:
     name: Build
@@ -107,7 +107,7 @@ jobs:
           cargo clippy --all-targets --all-features
           cargo clippy -p agent-client-protocol -p agent-client-protocol-rmcp --lib --target wasm32-wasip1 --all-features -- -D warnings
           cargo clippy -p agent-client-protocol -p agent-client-protocol-rmcp --lib --target wasm32-wasip2 --all-features -- -D warnings
-          cargo clippy -p agent-client-protocol --lib --target wasm32-unknown-unknown --all-features -- -D warnings
+          cargo clippy -p agent-client-protocol -p agent-client-protocol-rmcp --lib --target wasm32-unknown-unknown --all-features -- -D warnings
 
       - name: Check docs.rs build
         env:
@@ -137,6 +137,37 @@ jobs:
         # prep-tests builds ordinary binaries/examples once; test builds and runs
         # the remaining library, binary, integration, example, and doc tests.
         run: just test
+
+  browser-wasm:
+    name: Browser WebAssembly tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410
+        with:
+          toolchain: stable
+          target: wasm32-unknown-unknown
+
+      - name: Read the wasm-bindgen version from Cargo.lock
+        id: wasm-bindgen
+        run: |
+          # The test runner must have the same version as the library.
+          package="$(cargo pkgid wasm-bindgen)"
+          echo "version=${package##*@}" >> "$GITHUB_OUTPUT"
+
+      - name: Install just and wasm-bindgen
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+        with:
+          tool: just,wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Run tests in Node.js
+        run: just test-browser-wasm
 
   feature-powerset:
     name: Feature powerset (${{ matrix.partition }})

@@ -2,12 +2,12 @@ use std::panic::Location;
 use std::sync::{Arc, Mutex};
 
 use futures::{
-    FutureExt,
     channel::{mpsc, oneshot},
-    future::{self, BoxFuture, Either},
+    future::{self, Either},
 };
 
 use crate::ConnectionTo;
+use crate::maybe_send::{BoxFuture, MaybeSend};
 use crate::role::Role;
 use crate::util::process_stream_concurrently;
 
@@ -21,11 +21,11 @@ pub(crate) struct Task {
 impl Task {
     pub fn new(
         location: &'static Location<'static>,
-        task_future: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: Send + 'static>,
+        task_future: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: MaybeSend + 'static>,
     ) -> Self {
         let task_future = task_future.into_future();
         Task {
-            future: futures::FutureExt::map(
+            future: Box::pin(futures::FutureExt::map(
                 task_future,
                 |result| match result {
                     Ok(()) => Ok(()),
@@ -39,8 +39,7 @@ impl Task {
                         }))
                     }
                 },
-            )
-            .boxed()
+            )),
         }
     }
 

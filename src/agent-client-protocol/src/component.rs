@@ -26,7 +26,7 @@
 //! }
 //! ```
 
-use futures::future::{BoxFuture, Shared};
+use futures::future::Shared;
 use std::{
     fmt::Debug,
     future::Future,
@@ -35,16 +35,17 @@ use std::{
     task::{Context, Poll},
 };
 
+use crate::maybe_send::{BoxFuture, MaybeSend, dyn_maybe_send};
 use crate::{Channel, Result, role::Role};
 
 // Presence of the control records the cooperative contract, even after its
 // one-shot action has run. Moving a requested driver must not erase that fact.
 pub(crate) struct FinishControl {
-    hook: Option<Box<dyn FnOnce() + Send + 'static>>,
+    hook: Option<Box<dyn_maybe_send!(FnOnce())>>,
 }
 
 impl FinishControl {
-    fn new(hook: impl FnOnce() + Send + 'static) -> Self {
+    fn new(hook: impl FnOnce() + MaybeSend + 'static) -> Self {
         Self {
             hook: Some(Box::new(hook)),
         }
@@ -115,7 +116,7 @@ impl ConnectionDriver {
     ///
     /// Custom transports that need to flush before a finite foreground returns
     /// should use [`with_finish`](Self::with_finish) instead.
-    pub fn new(future: impl Future<Output = Result<()>> + Send + 'static) -> Self {
+    pub fn new(future: impl Future<Output = Result<()>> + MaybeSend + 'static) -> Self {
         Self {
             future: Box::pin(future),
             finish: None,
@@ -169,8 +170,8 @@ impl ConnectionDriver {
     /// futures::executor::block_on(driver).unwrap();
     /// ```
     pub fn with_finish(
-        future: impl Future<Output = Result<()>> + Send + 'static,
-        finish: impl FnOnce() + Send + 'static,
+        future: impl Future<Output = Result<()>> + MaybeSend + 'static,
+        finish: impl FnOnce() + MaybeSend + 'static,
     ) -> Self {
         Self {
             future: Box::pin(future),
@@ -203,7 +204,7 @@ impl ConnectionDriver {
     /// ```
     pub fn map_future<F>(self, map: impl FnOnce(BoxFuture<'static, Result<()>>) -> F) -> Self
     where
-        F: Future<Output = Result<()>> + Send + 'static,
+        F: Future<Output = Result<()>> + MaybeSend + 'static,
     {
         Self {
             future: Box::pin(map(self.future)),
@@ -217,7 +218,7 @@ impl ConnectionDriver {
         mut self,
         error_tx: futures::channel::oneshot::Sender<crate::Error>,
         input_closed: InputClosedSignal,
-        completion: impl Future<Output = ()> + Send + 'static,
+        completion: impl Future<Output = ()> + MaybeSend + 'static,
     ) -> Self {
         self.eof_error_report = Some(EofErrorReport {
             error_tx,
@@ -379,7 +380,7 @@ impl Debug for ConnectionDriver {
     all(feature = "process", not(target_family = "wasm")),
     doc = "[`AcpAgent`]: crate::AcpAgent"
 )]
-pub trait ConnectTo<R: Role>: Send + 'static {
+pub trait ConnectTo<R: Role>: MaybeSend + 'static {
     /// Connect this component to another component.
     ///
     /// Most components implement this method to set up their connection and
@@ -392,7 +393,7 @@ pub trait ConnectTo<R: Role>: Send + 'static {
     /// # Returns
     ///
     /// A future that resolves when the connection ends, either successfully
-    /// or with an error. The future must be `Send`.
+    /// or with an error. The future must be [`MaybeSend`].
     ///
     /// A component that buffers outbound messages should not return `Ok(())`
     /// merely because its client completed: it should first finish messages the
@@ -402,7 +403,7 @@ pub trait ConnectTo<R: Role>: Send + 'static {
     fn connect_to(
         self,
         client: impl ConnectTo<R::Counterpart>,
-    ) -> impl Future<Output = Result<()>> + Send;
+    ) -> impl Future<Output = Result<()>> + MaybeSend;
 
     /// Convert this component into a channel endpoint and optional owned driver.
     ///
@@ -468,7 +469,7 @@ pub trait ConnectTo<R: Role>: Send + 'static {
 /// This trait is internal and used by [`DynConnectTo`]. Users should implement
 /// [`ConnectTo`] instead, which is automatically converted to `ErasedConnectTo`
 /// via a blanket implementation.
-trait ErasedConnectTo<R: Role>: Send {
+trait ErasedConnectTo<R: Role>: MaybeSend {
     fn type_name(&self) -> &'static str;
 
     fn connect_to_erased(

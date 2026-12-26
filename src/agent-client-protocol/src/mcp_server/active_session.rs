@@ -5,6 +5,7 @@ use super::{
     McpRejection, McpRequest, McpRequestContext, McpServerConnect, McpService,
     admission::AdmissionChecks,
 };
+use crate::maybe_send::BoxFuture;
 use crate::{
     Agent, ConnectTo, ConnectionTo, Dispatch, ErrorCode, HandleDispatchFrom, Handled,
     JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, RawJsonRpcError, RawJsonRpcMessage,
@@ -54,7 +55,7 @@ impl DynamicHandlerCleanup for RegistrationCleanup {
         registry.wake_if_finished();
     }
 
-    fn wait(&self) -> futures::future::BoxFuture<'static, ()> {
+    fn wait(&self) -> BoxFuture<'static, ()> {
         let active = self.0.clone();
         Box::pin(async move {
             let rx = {
@@ -231,7 +232,7 @@ pub(super) struct McpActiveSession<Counterpart: Role, Protocol = V1McpProtocol> 
     server_id: McpServerAcpId,
     mcp_connect: Arc<dyn McpServerConnect<Counterpart>>,
     service: Option<Arc<dyn McpService<Counterpart>>>,
-    admission: Arc<AdmissionChecks>,
+    admission: AdmissionChecks,
     active: ActiveRequests,
     protocol: PhantomData<fn() -> Protocol>,
 }
@@ -309,7 +310,7 @@ where
             server_id,
             mcp_connect,
             service,
-            admission: Arc::default(),
+            admission: AdmissionChecks::default(),
             active: Arc::default(),
             protocol: PhantomData,
         }
@@ -317,7 +318,7 @@ where
 
     /// Sets the checks from `McpServer::with_admission`.
     pub(super) fn with_admission(mut self, admission: AdmissionChecks) -> Self {
-        self.admission = Arc::new(admission);
+        self.admission = admission;
         self
     }
 
@@ -437,7 +438,7 @@ where
                             }
                         };
                         Box::pin(future::ready(result))
-                            as futures::future::BoxFuture<'static, Result<(), crate::Error>>
+                            as BoxFuture<'static, Result<(), crate::Error>>
                     })
                 };
                 let metadata = params

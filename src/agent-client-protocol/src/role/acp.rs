@@ -10,6 +10,9 @@ use crate::RawJsonRpcId;
 use crate::jsonrpc::{Builder, handlers::NullHandler, run::NullRun};
 #[cfg(feature = "unstable_protocol_v2")]
 use crate::jsonrpc::{TransportFrame, raw_is_response_only_shape};
+use crate::maybe_send::MaybeSend;
+#[cfg(feature = "unstable_protocol_v2")]
+use crate::maybe_send::dyn_maybe_send;
 use crate::role::{HasPeer, RemoteStyle};
 use crate::util::MatchDispatchFrom;
 #[cfg(feature = "unstable_protocol_v2")]
@@ -46,7 +49,7 @@ impl Role for Client {
         &self,
         message: Dispatch,
         _connection: ConnectionTo<Client>,
-    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + Send {
+    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + MaybeSend {
         std::future::ready(Ok(Handled::No {
             message,
             retry: false,
@@ -137,7 +140,7 @@ impl ClientProtocolConnector {
 
     /// Return this connector with an ACP v1 implementation factory configured.
     #[must_use]
-    pub fn with_v1<C>(mut self, client: impl FnMut() -> C + Send + 'static) -> Self
+    pub fn with_v1<C>(mut self, client: impl FnMut() -> C + MaybeSend + 'static) -> Self
     where
         C: ConnectTo<Agent>,
     {
@@ -147,7 +150,7 @@ impl ClientProtocolConnector {
 
     /// Return this connector with an ACP v2 implementation factory configured.
     #[must_use]
-    pub fn with_v2<C>(mut self, client: impl FnMut() -> C + Send + 'static) -> Self
+    pub fn with_v2<C>(mut self, client: impl FnMut() -> C + MaybeSend + 'static) -> Self
     where
         C: ConnectTo<Agent>,
     {
@@ -165,7 +168,7 @@ impl ClientProtocolConnector {
     /// the selected client and agent connections.
     pub async fn connect_to<C>(
         mut self,
-        mut agent: impl FnMut() -> C + Send + 'static,
+        mut agent: impl FnMut() -> C + MaybeSend + 'static,
     ) -> Result<(), crate::Error>
     where
         C: ConnectTo<Client>,
@@ -233,12 +236,12 @@ impl ClientProtocolConnector {
 
 #[cfg(feature = "unstable_protocol_v2")]
 struct DynConnectToFactory<R: Role> {
-    inner: Box<dyn FnMut() -> DynConnectTo<R> + Send>,
+    inner: Box<dyn_maybe_send!(FnMut() -> DynConnectTo<R>)>,
 }
 
 #[cfg(feature = "unstable_protocol_v2")]
 impl<R: Role> DynConnectToFactory<R> {
-    fn new<C>(mut factory: impl FnMut() -> C + Send + 'static) -> Self
+    fn new<C>(mut factory: impl FnMut() -> C + MaybeSend + 'static) -> Self
     where
         C: ConnectTo<R>,
     {
@@ -1479,7 +1482,8 @@ impl Role for Proxy {
         &self,
         message: crate::Dispatch,
         _connection: crate::ConnectionTo<Self>,
-    ) -> impl Future<Output = Result<crate::Handled<crate::Dispatch>, crate::Error>> + Send {
+    ) -> impl Future<Output = Result<crate::Handled<crate::Dispatch>, crate::Error>> + MaybeSend
+    {
         std::future::ready(Ok(Handled::No {
             message,
             retry: false,

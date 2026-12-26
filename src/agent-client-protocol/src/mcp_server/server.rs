@@ -14,8 +14,6 @@ use crate::{
 #[cfg(feature = "unstable_mcp_over_acp")]
 use super::{McpAdmission, McpRejection, McpService, admission::AdmissionChecks};
 #[cfg(feature = "unstable_mcp_over_acp")]
-use futures::future::BoxFuture;
-#[cfg(feature = "unstable_mcp_over_acp")]
 use uuid::Uuid;
 
 #[cfg(feature = "unstable_mcp_over_acp")]
@@ -33,6 +31,8 @@ use crate::{
 #[cfg(feature = "unstable_mcp_over_acp")]
 use crate::{JsonRpcMessage, UntypedMessage};
 
+#[cfg(feature = "unstable_mcp_over_acp")]
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync};
 #[cfg(feature = "unstable_mcp_over_acp")]
 use crate::role::HasPeer;
 
@@ -310,12 +310,12 @@ impl<Counterpart: Role, Run> McpServer<Counterpart, Run> {
         mut self,
         admit: F,
         to_future_hack: impl for<'a> Fn(&'a F, McpAdmission) -> BoxFuture<'a, Result<(), McpRejection>>
-        + Send
-        + Sync
+        + MaybeSend
+        + MaybeSync
         + 'static,
     ) -> Self
     where
-        F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + Send + Sync + 'static,
+        F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + MaybeSend + MaybeSync + 'static,
     {
         self.admission.push(admit, to_future_hack);
         self
@@ -339,7 +339,8 @@ impl<Counterpart: Role> McpServerConnect<Counterpart> for NoStandalone {
             fn connect_to(
                 self,
                 _client: impl ConnectTo<role::mcp::Server>,
-            ) -> impl std::future::Future<Output = Result<(), crate::Error>> + Send {
+            ) -> impl std::future::Future<Output = Result<(), crate::Error>> + MaybeSend
+            {
                 std::future::ready(Err(crate::Error::method_not_found()
                     .data("this MCP service has no standalone transport adapter")))
             }

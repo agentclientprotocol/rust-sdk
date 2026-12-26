@@ -1,6 +1,7 @@
 use crate::jsonrpc::{
     HandleDispatchFrom, Handled, IntoHandled, JsonRpcResponse, Protocol, protocol,
 };
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync};
 
 use crate::role::{HasPeer, Role, handle_incoming_dispatch};
 use crate::{ConnectionTo, Dispatch, JsonRpcNotification, JsonRpcRequest, UntypedMessage};
@@ -29,7 +30,7 @@ impl<Counterpart: Role> HandleDispatchFrom<Counterpart> for NullHandler {
         &mut self,
         message: Dispatch,
         _cx: ConnectionTo<Counterpart>,
-    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + Send {
+    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + MaybeSend {
         std::future::ready(Ok(Handled::No {
             message,
             retry: false,
@@ -79,16 +80,16 @@ where
             Responder<Req::Response, P>,
             P::Connection<Counterpart>,
         ) -> Result<T, crate::Error>
-        + Send,
+        + MaybeSend,
     T: crate::IntoHandled<(Req, Responder<Req::Response, P>)>,
     ToFut: Fn(
             &mut F,
             Req,
             Responder<Req::Response, P>,
             P::Connection<Counterpart>,
-        ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-        + Send
-        + Sync,
+        ) -> BoxFuture<'_, Result<T, crate::Error>>
+        + MaybeSend
+        + MaybeSync,
 {
     fn describe_chain(&self) -> impl std::fmt::Debug {
         std::any::type_name::<Req>()
@@ -209,15 +210,11 @@ where
     Counterpart: HasPeer<Peer>,
     Notif: JsonRpcNotification,
     P: Protocol,
-    F: AsyncFnMut(Notif, P::Connection<Counterpart>) -> Result<T, crate::Error> + Send,
+    F: AsyncFnMut(Notif, P::Connection<Counterpart>) -> Result<T, crate::Error> + MaybeSend,
     T: crate::IntoHandled<(Notif, P::Connection<Counterpart>)>,
-    ToFut: Fn(
-            &mut F,
-            Notif,
-            P::Connection<Counterpart>,
-        ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-        + Send
-        + Sync,
+    ToFut: Fn(&mut F, Notif, P::Connection<Counterpart>) -> BoxFuture<'_, Result<T, crate::Error>>
+        + MaybeSend
+        + MaybeSync,
 {
     fn describe_chain(&self) -> impl std::fmt::Debug {
         std::any::type_name::<Notif>()
@@ -336,15 +333,15 @@ where
     Counterpart: HasPeer<Peer>,
     P: Protocol,
     F: AsyncFnMut(Dispatch<Req, Notif, P>, P::Connection<Counterpart>) -> Result<T, crate::Error>
-        + Send,
+        + MaybeSend,
     T: IntoHandled<Dispatch<Req, Notif, P>>,
     ToFut: Fn(
             &mut F,
             Dispatch<Req, Notif, P>,
             P::Connection<Counterpart>,
-        ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-        + Send
-        + Sync,
+        ) -> BoxFuture<'_, Result<T, crate::Error>>
+        + MaybeSend
+        + MaybeSync,
 {
     fn describe_chain(&self) -> impl std::fmt::Debug {
         format!(
@@ -488,7 +485,7 @@ fn boxed_dispatch<Counterpart, H>(
     handler: &mut H,
     message: Dispatch,
     connection: ConnectionTo<Counterpart>,
-) -> crate::BoxFuture<'_, Result<Handled<Dispatch>, crate::Error>>
+) -> BoxFuture<'_, Result<Handled<Dispatch>, crate::Error>>
 where
     Counterpart: Role,
     H: HandleDispatchFrom<Counterpart>,

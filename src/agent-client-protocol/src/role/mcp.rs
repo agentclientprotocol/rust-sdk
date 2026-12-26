@@ -5,6 +5,7 @@
 
 use std::future::Future;
 
+use crate::maybe_send::MaybeSend;
 use crate::{
     Handled, RoleId,
     jsonrpc::{Builder, handlers::NullHandler, run::NullRun},
@@ -30,7 +31,8 @@ impl Role for Client {
         &self,
         message: crate::Dispatch,
         _connection: crate::ConnectionTo<Self>,
-    ) -> impl Future<Output = Result<crate::Handled<crate::Dispatch>, crate::Error>> + Send {
+    ) -> impl Future<Output = Result<crate::Handled<crate::Dispatch>, crate::Error>> + MaybeSend
+    {
         std::future::ready(Ok(Handled::No {
             message,
             retry: false,
@@ -70,7 +72,8 @@ impl Role for Server {
         &self,
         message: crate::Dispatch,
         _connection: crate::ConnectionTo<Self>,
-    ) -> impl Future<Output = Result<crate::Handled<crate::Dispatch>, crate::Error>> + Send {
+    ) -> impl Future<Output = Result<crate::Handled<crate::Dispatch>, crate::Error>> + MaybeSend
+    {
         std::future::ready(Ok(Handled::No {
             message,
             retry: false,

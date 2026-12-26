@@ -43,7 +43,9 @@
 use ::rmcp_3 as rmcp;
 use agent_client_protocol::mcp_server::{McpConnectionTo, McpServer, McpServerConnect};
 use agent_client_protocol::role;
-use agent_client_protocol::{ByteStreams, ConnectTo, DynConnectTo, NullRun, Role};
+use agent_client_protocol::{
+    ByteStreams, ConnectTo, DynConnectTo, MaybeSend, MaybeSync, NullRun, Role,
+};
 use futures_concurrency::future::TryJoin as _;
 use rmcp::ServiceExt;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -60,7 +62,7 @@ agent_client_protocol::__if_mcp_over_acp! {
         mod native;
         pub use agent_client_protocol::mcp_admission;
         use agent_client_protocol::mcp_server::{McpOutcome, McpRequest, McpRequestContext, McpService};
-        use futures::future::BoxFuture;
+        use agent_client_protocol::BoxFuture;
         use std::sync::{Arc, OnceLock};
     } else {}
 }
@@ -143,7 +145,7 @@ pub trait McpServerExt<Counterpart: Role>: sealed::Sealed {
     /// See [`Self::builder`] to construct MCP servers from Rust code.
     fn from_rmcp<S>(
         name: impl ToString,
-        new_fn: impl Fn() -> S + Send + Sync + 'static,
+        new_fn: impl Fn() -> S + MaybeSend + MaybeSync + 'static,
     ) -> McpServer<Counterpart, NullRun>
     where
         S: rmcp::Service<rmcp::RoleServer>,
@@ -156,7 +158,7 @@ pub trait McpServerExt<Counterpart: Role>: sealed::Sealed {
         impl<Counterpart, F, S> McpServerConnect<Counterpart> for RmcpServer<F>
         where
             Counterpart: Role,
-            F: Fn() -> S + Send + Sync + 'static,
+            F: Fn() -> S + MaybeSend + MaybeSync + 'static,
             S: rmcp::Service<rmcp::RoleServer>,
         {
             fn name(&self) -> String {
@@ -182,7 +184,7 @@ pub trait McpServerExt<Counterpart: Role>: sealed::Sealed {
                 impl<Counterpart, F, S> McpService<Counterpart> for SharedRmcp<F, S>
                 where
                     Counterpart: Role,
-                    F: Fn() -> S + Send + Sync + 'static,
+                    F: Fn() -> S + MaybeSend + MaybeSync + 'static,
                     S: rmcp::Service<rmcp::RoleServer>,
                 {
                     fn execute(
@@ -265,6 +267,15 @@ where
                 .map(|_quit_reason| ())
                 .map_err(agent_client_protocol::Error::into_internal_error)
         };
+
+        // On this target `Cargo.toml` enables rmcp's `local` feature, which spawns
+        // tasks with `tokio::task::spawn_local`. That panics outside a `LocalSet`.
+        #[cfg(all(
+            target_family = "wasm",
+            target_os = "unknown",
+            not(target_feature = "atomics")
+        ))]
+        let bytes_to_rmcp = async { tokio::task::LocalSet::new().run_until(bytes_to_rmcp).await };
 
         (bytes_to_acp, bytes_to_rmcp).try_join().await?;
         Ok(())

@@ -3,12 +3,13 @@
 use futures::{
     SinkExt, StreamExt,
     channel::{mpsc, oneshot},
-    future::{self, BoxFuture, Either},
+    future::{self, Either},
 };
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 use std::sync::{Arc, Mutex};
 
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync, dyn_maybe_send, dyn_maybe_send_sync};
 use crate::{ConnectionTo, Error, Role, RunWithConnectionTo};
 
 use super::{McpConnectionTo, McpTool};
@@ -84,8 +85,9 @@ async fn run_call<R>(
     let _finished = done_tx.send(());
 }
 
-type InvokeMut<F, P, R, Counterpart> = dyn for<'a> Fn(&'a mut F, P, McpConnectionTo<Counterpart>) -> BoxFuture<'a, Result<R, Error>>
-    + Send;
+type InvokeMut<F, P, R, Counterpart> = dyn_maybe_send!(
+    for<'a> Fn(&'a mut F, P, McpConnectionTo<Counterpart>) -> BoxFuture<'a, Result<R, Error>>
+);
 
 struct ToolFnMutRunner<F, P, R, Counterpart: Role> {
     func: F,
@@ -100,7 +102,7 @@ where
     Counterpart1: Role,
     P: Send,
     R: Send,
-    F: Send,
+    F: MaybeSend,
 {
     async fn run_with_connection_to(
         self,
@@ -138,9 +140,9 @@ where
     }
 }
 
-type Invoke<F, P, R, Counterpart> = dyn for<'a> Fn(&'a F, P, McpConnectionTo<Counterpart>) -> BoxFuture<'a, Result<R, Error>>
-    + Send
-    + Sync;
+type Invoke<F, P, R, Counterpart> = dyn_maybe_send_sync!(
+    for<'a> Fn(&'a F, P, McpConnectionTo<Counterpart>) -> BoxFuture<'a, Result<R, Error>>
+);
 
 struct ToolFnRunner<F, P, R, Counterpart: Role> {
     func: F,
@@ -155,7 +157,7 @@ where
     Counterpart1: Role,
     P: Send,
     R: Send,
-    F: Send + Sync,
+    F: MaybeSend + MaybeSync,
 {
     async fn run_with_connection_to(
         self,
@@ -181,7 +183,7 @@ where
                     MyRole: Role,
                     P: Send,
                     R: Send,
-                    F: Send + Sync,
+                    F: MaybeSend + MaybeSync,
                 {
                     Box::pin(async move {
                         if result_tx.is_canceled() {
@@ -290,7 +292,7 @@ pub fn tool_fn_mut<P, Ret, F, Counterpart>(
         P,
         McpConnectionTo<Counterpart>,
     ) -> BoxFuture<'a, Result<Ret, Error>>
-    + Send
+    + MaybeSend
     + 'static,
 ) -> (
     impl McpTool<Counterpart> + 'static,
@@ -300,7 +302,7 @@ where
     Counterpart: Role,
     P: JsonSchema + DeserializeOwned + 'static + Send,
     Ret: JsonSchema + Serialize + 'static + Send,
-    F: AsyncFnMut(P, McpConnectionTo<Counterpart>) -> Result<Ret, Error> + Send,
+    F: AsyncFnMut(P, McpConnectionTo<Counterpart>) -> Result<Ret, Error> + MaybeSend,
 {
     let (call_tx, call_rx) = mpsc::channel(128);
     (
@@ -327,8 +329,8 @@ pub fn tool_fn<P, Ret, F, Counterpart>(
         P,
         McpConnectionTo<Counterpart>,
     ) -> BoxFuture<'a, Result<Ret, Error>>
-    + Send
-    + Sync
+    + MaybeSend
+    + MaybeSync
     + 'static,
 ) -> (
     impl McpTool<Counterpart> + 'static,
@@ -338,7 +340,10 @@ where
     Counterpart: Role,
     P: JsonSchema + DeserializeOwned + 'static + Send,
     Ret: JsonSchema + Serialize + 'static + Send,
-    F: AsyncFn(P, McpConnectionTo<Counterpart>) -> Result<Ret, Error> + Send + Sync + 'static,
+    F: AsyncFn(P, McpConnectionTo<Counterpart>) -> Result<Ret, Error>
+        + MaybeSend
+        + MaybeSync
+        + 'static,
 {
     let (call_tx, call_rx) = mpsc::channel(128);
     (

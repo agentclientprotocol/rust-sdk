@@ -182,10 +182,11 @@ Crypto through `wasm-bindgen` as the UUID randomness backend. The target does
 not imply a JavaScript host, so this feature is not enabled by default. Other
 OS-less WebAssembly hosts must arrange a compatible UUID randomness backend.
 
-Handlers, transports, and connection futures must be `Send` on every target,
-including WebAssembly. JavaScript host values such as `wasm_bindgen::JsValue`
-are `!Send`, so keep them outside the connection and exchange `Send` data with
-it through `Channel` or `ByteStreams`.
+On `wasm32-unknown-unknown` without threads, handlers, transports, and tools do
+not have to be `Send`. They can hold JavaScript values, such as
+`wasm_bindgen::JsValue`. Run the connection on a local executor, such as
+`wasm_bindgen_futures::spawn_local`. Every other target, including WASI, requires
+`Send`.
 
 The native `AcpAgent` and `Stdio` implementations are not available on
 WebAssembly targets. See the [transport architecture](https://agentclientprotocol.github.io/rust-sdk/transport-architecture.html)

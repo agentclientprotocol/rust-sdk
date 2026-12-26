@@ -59,15 +59,28 @@ serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["io-util", "macros", "rt"] }
 tokio-util = { workspace = true, optional = true, features = ["rt"] }
 
+# Single-threaded `wasm32-unknown-unknown`, where the core crate does not require
+# `Send`. rmcp's `local` feature drops the same bounds. Keep this `cfg` in step
+# with `maybe_send.rs` in the core crate.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown", not(target_feature = "atomics")))'.dependencies]
+rmcp_3 = { package = "rmcp", version = "3.4.0", optional = true, default-features = false, features = ["local"] }
+
 [dev-dependencies]
 # The `stateless_native_mcp` example attaches a server to a v2 proxy.
 agent-client-protocol = { workspace = true, features = ["schemars", "unstable_protocol_v2"] }
 # Cargo requires one name per package, so tests and examples import `rmcp_3`
 # under its usual name with `extern crate rmcp_3 as rmcp;`.
 rmcp_3 = { package = "rmcp", version = "3.4.0", default-features = false, features = ["macros", "server", "schemars"] }
+
+# `tests/browser_wasm.rs` is the only test that runs on WebAssembly.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 tokio = { workspace = true, features = ["io-std", "rt-multi-thread"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dev-dependencies]
+agent-client-protocol = { workspace = true, features = ["wasm_js"] }
+wasm-bindgen-test.workspace = true
 
 [lints]
 workspace = true

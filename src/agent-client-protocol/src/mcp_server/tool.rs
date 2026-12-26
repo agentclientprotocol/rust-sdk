@@ -3,6 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 
+use crate::maybe_send::{MaybeSend, MaybeSync};
 use crate::role::Role;
 
 use super::McpConnectionTo;
@@ -57,7 +58,7 @@ use super::{McpAdmission, McpRejection};
 ///     }
 /// }
 /// ```
-pub trait McpTool<R: Role>: Send + Sync {
+pub trait McpTool<R: Role>: MaybeSend + MaybeSync {
     /// The type of input the tool accepts.
     type Input: JsonSchema + DeserializeOwned + Send + 'static;
 
@@ -100,7 +101,7 @@ pub trait McpTool<R: Role>: Send + Sync {
     fn admit(
         &self,
         request: McpAdmission,
-    ) -> impl Future<Output = Result<(), McpRejection>> + Send {
+    ) -> impl Future<Output = Result<(), McpRejection>> + MaybeSend {
         drop(request);
         std::future::ready(Ok(()))
     }
@@ -110,5 +111,5 @@ pub trait McpTool<R: Role>: Send + Sync {
         &self,
         input: Self::Input,
         context: McpConnectionTo<R>,
-    ) -> impl Future<Output = Result<Self::Output, crate::Error>> + Send;
+    ) -> impl Future<Output = Result<Self::Output, crate::Error>> + MaybeSend;
 }

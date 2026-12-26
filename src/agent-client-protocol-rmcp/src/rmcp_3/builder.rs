@@ -3,8 +3,7 @@
 use std::{future::Future, marker::PhantomData, pin::pin, sync::Arc};
 
 use ::rmcp_3 as rmcp;
-use futures::future::{BoxFuture, Either};
-use futures_concurrency::future::TryJoin;
+use futures::future::Either;
 use rmcp::{
     ErrorData, ServerHandler,
     model::{
@@ -14,11 +13,10 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
-use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use agent_client_protocol as acp;
 use agent_client_protocol::{
-    ByteStreams, ChainRun, ConnectTo, DynConnectTo, NullRun, RunWithConnectionTo,
+    BoxFuture, ChainRun, DynConnectTo, MaybeSend, MaybeSync, NullRun, RunWithConnectionTo,
     mcp_server::{
         McpConnectionTo, McpServer, McpServerConnect, McpTool, McpToolMetadata, McpToolRegistry,
         UnknownToolError,
@@ -250,13 +248,13 @@ where
             P,
             McpConnectionTo<Counterpart>,
         ) -> BoxFuture<'a, Result<Ret, acp::Error>>
-        + Send
+        + MaybeSend
         + 'static,
     ) -> McpServerBuilder<Counterpart, impl RunWithConnectionTo<Counterpart>>
     where
         P: JsonSchema + DeserializeOwned + 'static + Send,
         Ret: JsonSchema + Serialize + 'static + Send,
-        F: AsyncFnMut(P, McpConnectionTo<Counterpart>) -> Result<Ret, acp::Error> + Send,
+        F: AsyncFnMut(P, McpConnectionTo<Counterpart>) -> Result<Ret, acp::Error> + MaybeSend,
     {
         let (tool, runner) =
             acp::mcp_server::tool_fn_mut(name, description, func, tool_future_hack);
@@ -306,16 +304,16 @@ where
             P,
             McpConnectionTo<Counterpart>,
         ) -> BoxFuture<'a, Result<Ret, acp::Error>>
-        + Send
-        + Sync
+        + MaybeSend
+        + MaybeSync
         + 'static,
     ) -> McpServerBuilder<Counterpart, impl RunWithConnectionTo<Counterpart>>
     where
         P: JsonSchema + DeserializeOwned + 'static + Send,
         Ret: JsonSchema + Serialize + 'static + Send,
         F: AsyncFn(P, McpConnectionTo<Counterpart>) -> Result<Ret, acp::Error>
-            + Send
-            + Sync
+            + MaybeSend
+            + MaybeSync
             + 'static,
     {
         let (tool, runner) = acp::mcp_server::tool_fn(name, description, func, tool_future_hack);
@@ -414,12 +412,12 @@ acp::__if_mcp_over_acp! {
                     &'a F,
                     McpAdmission,
                 ) -> BoxFuture<'a, Result<(), McpRejection>>
-                + Send
-                + Sync
+                + MaybeSend
+                + MaybeSync
                 + 'static,
             ) -> Result<Self, UnknownToolError>
             where
-                F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + Send + Sync + 'static,
+                F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + MaybeSend + MaybeSync + 'static,
             {
                 self.data.add_tool_admission(name, admit, to_future_hack)?;
                 Ok(self)
@@ -481,7 +479,9 @@ impl<Counterpart: Role> McpServerConnect<Counterpart> for McpServerBuilt<Counter
         &self,
         mcp_connection: McpConnectionTo<Counterpart>,
     ) -> DynConnectTo<role::mcp::Client> {
-        DynConnectTo::new(self.connection(mcp_connection))
+        DynConnectTo::new(super::RmcpServerComponent {
+            service: self.connection(mcp_connection),
+        })
     }
 }
 
@@ -491,39 +491,6 @@ pub(crate) struct McpServerConnection<Counterpart: Role> {
     version: String,
     data: Arc<McpToolRegistry<Counterpart>>,
     mcp_connection: McpConnectionTo<Counterpart>,
-}
-
-impl<Counterpart: Role> ConnectTo<role::mcp::Client> for McpServerConnection<Counterpart> {
-    async fn connect_to(self, client: impl ConnectTo<role::mcp::Server>) -> Result<(), acp::Error> {
-        // Create tokio byte streams that rmcp expects
-        let (mcp_server_stream, mcp_client_stream) = tokio::io::duplex(8192);
-        let (mcp_server_read, mcp_server_write) = tokio::io::split(mcp_server_stream);
-        let (mcp_client_read, mcp_client_write) = tokio::io::split(mcp_client_stream);
-
-        let run_client = async {
-            let byte_streams =
-                ByteStreams::new(mcp_client_write.compat_write(), mcp_client_read.compat());
-            <ByteStreams<_, _> as ConnectTo<role::mcp::Client>>::connect_to(byte_streams, client)
-                .await
-        };
-
-        let run_server = async {
-            // Run the rmcp server with the server side of the duplex stream
-            let running_server = rmcp::ServiceExt::serve(self, (mcp_server_read, mcp_server_write))
-                .await
-                .map_err(acp::Error::into_internal_error)?;
-
-            // Wait for the server to finish
-            running_server
-                .waiting()
-                .await
-                .map(|_quit_reason| ())
-                .map_err(acp::Error::into_internal_error)
-        };
-
-        (run_client, run_server).try_join().await?;
-        Ok(())
-    }
 }
 
 impl<R: Role> ServerHandler for McpServerConnection<R> {
@@ -582,7 +549,7 @@ impl<R: Role> ServerHandler for McpServerConnection<R> {
         &self,
         _request: Option<rmcp::model::PaginatedRequestParams>,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> impl Future<Output = Result<rmcp::model::ListToolsResult, ErrorData>> + Send {
+    ) -> impl Future<Output = Result<rmcp::model::ListToolsResult, ErrorData>> {
         // Return only enabled tools
         let tools: Vec<_> = self
             .data

@@ -4,6 +4,7 @@ use std::fmt::Debug;
 use std::future::Future;
 use std::marker::PhantomData;
 
+use crate::maybe_send::MaybeSend;
 use crate::{
     ConnectionTo,
     jsonrpc::{Protocol, protocol},
@@ -16,12 +17,12 @@ use crate::{
 /// and run sequentially in registration order. Unlike
 /// [`RunWithConnectionTo`](crate::RunWithConnectionTo), they are a distinct
 /// connection-lifecycle phase rather than concurrent background work.
-pub trait HandleConnectionClose<Counterpart: Role>: Send {
+pub trait HandleConnectionClose<Counterpart: Role>: MaybeSend {
     /// Run this handler during clean incoming-transport shutdown.
     fn handle_connection_close(
         self,
         connection: ConnectionTo<Counterpart>,
-    ) -> impl Future<Output = Result<(), crate::Error>> + Send;
+    ) -> impl Future<Output = Result<(), crate::Error>> + MaybeSend;
 }
 
 /// A close handler that does nothing.
@@ -32,7 +33,7 @@ impl<Counterpart: Role> HandleConnectionClose<Counterpart> for NullClose {
     fn handle_connection_close(
         self,
         _connection: ConnectionTo<Counterpart>,
-    ) -> impl Future<Output = Result<(), crate::Error>> + Send {
+    ) -> impl Future<Output = Result<(), crate::Error>> + MaybeSend {
         std::future::ready(Ok(()))
     }
 }
@@ -63,8 +64,8 @@ impl<Counterpart, F, Fut, P> HandleConnectionClose<Counterpart> for CloseCallbac
 where
     Counterpart: Role,
     P: Protocol,
-    F: FnOnce(P::Connection<Counterpart>) -> Fut + Send,
-    Fut: Future<Output = Result<(), crate::Error>> + Send,
+    F: FnOnce(P::Connection<Counterpart>) -> Fut + MaybeSend,
+    Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
 {
     async fn handle_connection_close(
         self,

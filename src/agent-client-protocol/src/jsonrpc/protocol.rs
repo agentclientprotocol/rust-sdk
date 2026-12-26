@@ -7,6 +7,7 @@ use std::hash::Hash;
 use serde::Serialize;
 
 use crate::jsonrpc::{ConnectionTo, RawJsonRpcId};
+use crate::maybe_send::{MaybeSend, MaybeSync};
 use crate::role::Role;
 use crate::v1::schema as v1;
 #[cfg(feature = "unstable_protocol_v2")]
@@ -101,8 +102,8 @@ pub trait Protocol: sealed::Sealed + Copy + Debug + Default + Send + Sync + 'sta
     /// }
     /// ```
     type Connection<Counterpart: Role>: Clone
-        + Send
-        + Sync
+        + MaybeSend
+        + MaybeSync
         + Into<ConnectionTo<Counterpart>>
         + 'static;
 }

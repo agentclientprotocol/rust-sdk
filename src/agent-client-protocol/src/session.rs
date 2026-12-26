@@ -3,6 +3,7 @@ use std::{future::Future, marker::PhantomData, path::Path, sync::Arc};
 use futures::channel::mpsc;
 use futures::future::{self, Either};
 
+use crate::maybe_send::MaybeSend;
 use crate::{
     Agent, Client, ConnectionTo as RawConnectionTo, Dispatch, HandleDispatchFrom, Handled,
     JsonRpcRequest, Responder, Role,
@@ -473,8 +474,8 @@ fn on_restore_session_start<Counterpart, Request, F, Fut>(
 where
     Counterpart: HasPeer<Agent>,
     Request: RestoreRequest,
-    F: FnOnce(SessionSetup<'static, Counterpart, Request::Response>) -> Fut + Send + 'static,
-    Fut: Future<Output = Result<(), crate::Error>> + Send,
+    F: FnOnce(SessionSetup<'static, Counterpart, Request::Response>) -> Fut + MaybeSend + 'static,
+    Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
 {
     let RestoreSessionBuilder {
         connection,
@@ -547,8 +548,10 @@ where
     /// the returned session.
     pub fn on_session_start<F, Fut>(self, op: F) -> Result<(), crate::Error>
     where
-        F: FnOnce(SessionSetup<'static, Counterpart, LoadSessionResponse>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(SessionSetup<'static, Counterpart, LoadSessionResponse>) -> Fut
+            + MaybeSend
+            + 'static,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         on_restore_session_start(self, op)
     }
@@ -566,9 +569,9 @@ where
     pub fn on_session_start<F, Fut>(self, op: F) -> Result<(), crate::Error>
     where
         F: FnOnce(SessionSetup<'static, Counterpart, ResumeSessionResponse>) -> Fut
-            + Send
+            + MaybeSend
             + 'static,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         on_restore_session_start(self, op)
     }
@@ -775,8 +778,10 @@ where
     pub fn on_session_start<F, Fut>(self, op: F) -> Result<(), crate::Error>
     where
         R: 'static,
-        F: FnOnce(SessionSetup<'static, Counterpart, NewSessionResponse>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(SessionSetup<'static, Counterpart, NewSessionResponse>) -> Fut
+            + MaybeSend
+            + 'static,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         let Self {
             connection,
@@ -876,8 +881,8 @@ where
         op: F,
     ) -> Result<(), crate::Error>
     where
-        F: FnOnce(NewSessionResponse) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(NewSessionResponse) -> Fut + MaybeSend + 'static,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
         Counterpart: HasPeer<Client>,
         R: 'static,
     {

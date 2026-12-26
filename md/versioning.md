@@ -17,6 +17,10 @@ what to change when the SDK adds an ACP protocol version.
   `agent-client-protocol-http`'s API. A new `rmcp` major version is added as a
   new feature and module (`rmcp_4`) in a minor release. Only dropping support
   for an rmcp major version is a major release.
+- release-plz checks semver on the host target only, so review changes to bounds
+  and auto traits on WebAssembly by hand. On `wasm32-unknown-unknown` without
+  threads, handlers and transports do not have to be `Send` or `Sync`. Requiring
+  either of them there again is a breaking change.
 - `agent-client-protocol` pins `agent-client-protocol-schema` with an exact
   (`=`) requirement, and `agent-client-protocol-derive` with an exact
   requirement as well. Release the derive and core crates together.

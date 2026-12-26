@@ -1,9 +1,7 @@
 // Types re-exported from crate root
 
-use futures::{
-    future::BoxFuture,
-    stream::{Stream, StreamExt},
-};
+use crate::maybe_send::BoxFuture;
+use futures::stream::{Stream, StreamExt};
 
 mod typed;
 pub use typed::{MatchDispatch, MatchDispatchFrom};
