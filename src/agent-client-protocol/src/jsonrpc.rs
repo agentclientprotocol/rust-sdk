@@ -8104,7 +8104,7 @@ mod tests {
                     }
                 })
                 .unwrap();
-            let mut driver = Box::pin(driver);
+            let mut driver = std::pin::pin!(driver);
             assert!(driver.as_mut().now_or_never().is_none(), "{stop:?}");
             assert!(connection.shutdown_requested().now_or_never().is_none());
             let _ = stop_tx.send(());
@@ -8414,7 +8414,7 @@ mod tests {
         let sent = connection.send_request_to(Agent, request);
 
         let (transport_tx, mut transport_rx) = mpsc::unbounded();
-        let mut actor = Box::pin(outgoing_actor::outgoing_protocol_actor(
+        let mut actor = std::pin::pin!(outgoing_actor::outgoing_protocol_actor(
             message_rx,
             pending_replies,
             transport_tx,
@@ -8801,7 +8801,7 @@ mod tests {
         );
 
         let (transport_tx, mut transport_rx) = mpsc::unbounded();
-        let mut actor = Box::pin(outgoing_actor::outgoing_protocol_actor(
+        let mut actor = std::pin::pin!(outgoing_actor::outgoing_protocol_actor(
             message_rx,
             pending_replies,
             transport_tx,
@@ -9001,7 +9001,7 @@ mod tests {
         let sent = sent.into_sent_request(false);
 
         let (transport_tx, mut transport_rx) = mpsc::unbounded();
-        let mut actor = Box::pin(outgoing_actor::outgoing_protocol_actor(
+        let mut actor = std::pin::pin!(outgoing_actor::outgoing_protocol_actor(
             message_rx,
             pending_replies,
             transport_tx,
