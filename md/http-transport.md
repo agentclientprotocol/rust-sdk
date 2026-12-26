@@ -196,6 +196,25 @@ If a client exceeds either limit, the server disconnects it before the
 message reaches the agent. The connection can end without a WebSocket close
 frame. These limits do not affect HTTP requests or outgoing messages.
 
+### WebSocket close codes
+
+When the agent ends, the server sends any messages that are still queued and
+then closes the WebSocket with one of these [standard
+codes](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1):
+
+| Code   | Meaning                                                                   |
+| ------ | ------------------------------------------------------------------------- |
+| `1000` | The agent ended without an error, or `DELETE /acp` closed the connection. |
+| `1011` | The agent returned an error.                                              |
+
+The close frame also includes a short reason to help with debugging. Clients
+should rely on the code, because the reason may change. The frame never includes
+the agent's error, which can contain private data.
+
+If the connection ends without a close frame, most clients report code `1006`.
+This can happen when the server process stops, the network fails, or a message
+exceeds a [size limit](#incoming-websocket-size-limits).
+
 ### Browser authentication and credential policy
 
 CORS controls browser cross-origin access; it does **not** authenticate clients.

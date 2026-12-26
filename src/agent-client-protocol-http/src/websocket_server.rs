@@ -1,8 +1,8 @@
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
 use agent_client_protocol::TransportFrame;
 use axum::{
-    extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade},
+    extract::ws::{CloseFrame, Message as WsMessage, WebSocket, WebSocketUpgrade, close_code},
     http::HeaderValue,
     response::Response,
 };
@@ -69,6 +69,20 @@ async fn run_ws(
         &connection,
     )
     .await;
+
+    // `closed` stays false if the client disconnects first or the socket fails.
+    if *closed.borrow() {
+        let (code, reason) = if connection.agent_failed.load(Ordering::Acquire) {
+            (close_code::ERROR, "agent failed")
+        } else {
+            (close_code::NORMAL, "connection closed")
+        };
+        let frame = CloseFrame {
+            code,
+            reason: reason.into(),
+        };
+        drop(ws_tx.send(WsMessage::Close(Some(frame))).await);
+    }
 
     debug!(connection_id = %connection_id, "Cleaning up WebSocket connection");
     if let Some(conn) = registry.remove(&connection_id).await {

@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
+    sync::{
+        Arc, Mutex as StdMutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     task::Poll,
 };
 
@@ -206,6 +209,8 @@ pub(crate) struct Connection {
     agent_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
     router_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
     closed_tx: watch::Sender<bool>,
+    /// Whether the agent returned an error. Set before its exit closes the streams.
+    pub(crate) agent_failed: Arc<AtomicBool>,
     outbound_transport: OutboundTransport,
 }
 
@@ -686,6 +691,7 @@ impl ConnectionRegistry {
             let (_inbound_result, ()) = futures::join!(inbound, outbound);
         };
 
+        let agent_failed = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Connection {
             protocol_version: OnceLock::new(),
             inbound_tx,
@@ -693,6 +699,7 @@ impl ConnectionRegistry {
             agent_handle: Mutex::new(None),
             router_handle: Mutex::new(None),
             closed_tx,
+            agent_failed: agent_failed.clone(),
             outbound_transport,
         });
 
@@ -710,6 +717,7 @@ impl ConnectionRegistry {
                 let agent = async move {
                     if agent_future.await.is_err() {
                         error!(connection_id = %conn_id_for_agent, "ACP agent task failed");
+                        agent_failed.store(true, Ordering::Release);
                     }
                 };
                 futures::pin_mut!(agent);

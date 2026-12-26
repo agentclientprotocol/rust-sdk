@@ -275,6 +275,9 @@ impl CorsOptions {
 /// rejects that POST, the server returns the JSON-RPC error and closes the
 /// connection. This includes errors with `id: null` for invalid request IDs.
 /// Otherwise the component runs until the client sends `DELETE` or disconnects.
+/// If the component ends first, the server ends any open SSE streams or closes
+/// the WebSocket. The close code is `1011` if the component returned an error
+/// and `1000` otherwise.
 ///
 /// Use [`Self::with_options`] to configure the endpoint path, browser origins,
 /// the `/health` route, and
@@ -458,7 +461,7 @@ async fn handle_get(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::{Channel, RawJsonRpcMessage, TransportFrame};
+    use agent_client_protocol::{Agent, Channel, Error, RawJsonRpcMessage, TransportFrame};
     use async_tungstenite::{
         WebSocketStream,
         tokio::{ConnectStream, connect_async},
@@ -466,7 +469,7 @@ mod tests {
             Message,
             protocol::frame::{
                 Frame,
-                coding::{Data, OpCode},
+                coding::{CloseCode, Data, OpCode},
             },
         },
     };
@@ -616,6 +619,42 @@ mod tests {
             .with_max_websocket_frame_size(NonZeroUsize::new(128).unwrap());
         check_websocket_limits(options.clone(), &[128], Some(&[129])).await;
         check_websocket_limits(options, &[128, 128], Some(&[128, 128, 1])).await;
+    }
+
+    struct ExitingAgent(Result<(), Error>);
+
+    impl ConnectTo<Client> for ExitingAgent {
+        fn connect_to(
+            self,
+            _client: impl ConnectTo<Agent>,
+        ) -> impl Future<Output = Result<(), Error>> {
+            std::future::ready(self.0)
+        }
+    }
+
+    #[tokio::test]
+    async fn websocket_close_code_reports_agent_failure() {
+        for (result, code) in [
+            (Ok(()), CloseCode::Normal),
+            (Err(Error::internal_error()), CloseCode::Error),
+        ] {
+            let server = AcpHttpServer::new(move || ExitingAgent(result.clone()));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let router = server.into_router();
+            let server_task =
+                tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+            let (mut client, _) = connect_async(format!("ws://{addr}/acp")).await.unwrap();
+            let message = timeout(Duration::from_secs(5), client.next())
+                .await
+                .expect("the server should close the WebSocket");
+            assert!(
+                matches!(&message, Some(Ok(Message::Close(Some(frame)))) if frame.code == code),
+                "expected close code {code}, got {message:?}"
+            );
+            server_task.abort();
+        }
     }
 
     #[test]
