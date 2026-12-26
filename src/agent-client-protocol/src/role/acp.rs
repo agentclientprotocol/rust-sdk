@@ -2243,7 +2243,7 @@ mod lifetime_tests {
                     Ok(())
                 })),
             };
-            let mut bridge = Box::pin(if foreground_on_left {
+            let mut bridge = std::pin::pin!(if foreground_on_left {
                 pipe_protocol_peers_until_done(foreground, opposed)
             } else {
                 pipe_protocol_peers_until_done(opposed, foreground)

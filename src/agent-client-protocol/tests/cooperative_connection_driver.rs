@@ -722,7 +722,7 @@ async fn opaque_drain_probe(decorate: bool) {
         driver
     };
     assert!(!driver.request_finish());
-    let mut connection = Box::pin(UntypedRole.builder().connect_with(
+    let mut connection = std::pin::pin!(UntypedRole.builder().connect_with(
         NormalizedAdapter { channel, driver },
         async |cx| {
             cx.send_notification(ProbeNotification { sequence: 0 })?;

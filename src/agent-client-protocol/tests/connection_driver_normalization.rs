@@ -233,7 +233,7 @@ async fn finite_builder_physical_drain_probe(read_error: bool, buffered_input: b
     let messages = Arc::new(AtomicUsize::new(0));
     let callback_messages = messages.clone();
     let foreground_input = incoming_tx.clone();
-    let mut connection = Box::pin(
+    let mut connection = std::pin::pin!(
         UntypedRole
             .builder()
             .on_receive_notification(
@@ -358,7 +358,7 @@ async fn underway_close_keeps_callback_phase_task_progress_before_sealing_output
     let callback_finished = Arc::new(AtomicUsize::new(0));
     let callback_done = callback_finished.clone();
     let started = task_started.clone();
-    let mut connection = Box::pin(
+    let mut connection = std::pin::pin!(
         UntypedRole
             .builder()
             .on_close(async move |cx| {
@@ -426,7 +426,7 @@ async fn success_does_not_resume_message_delivery_or_start_queued_tasks_for_drai
     let handler_observed = observed.clone();
     let task_started = Arc::new(AtomicUsize::new(0));
     let started = task_started.clone();
-    let mut connection = Box::pin(
+    let mut connection = std::pin::pin!(
         UntypedRole
             .builder()
             .on_receive_notification(
@@ -513,7 +513,7 @@ async fn reactive_completion_probe(owned: bool) {
     let (release_tx, release_rx) = futures::channel::oneshot::channel();
     let mut entered_tx = Some(entered_tx);
     let mut release_rx = Some(release_rx);
-    let mut connection = Box::pin(
+    let mut connection = std::pin::pin!(
         UntypedRole
             .builder()
             .on_receive_notification(
