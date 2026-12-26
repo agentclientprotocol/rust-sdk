@@ -51,7 +51,7 @@ use crate::jsonrpc::outgoing_actor::{OutgoingMessageTx, send_raw_message};
 use crate::jsonrpc::protocol::HandleId;
 #[cfg(feature = "unstable_protocol_v2")]
 pub use crate::jsonrpc::protocol::V2;
-use crate::maybe_send::{BoxFuture, BoxMaybeSend as _, MaybeSend, MaybeSync, dyn_maybe_send};
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync, dyn_maybe_send};
 
 #[cfg(feature = "unstable_mcp_over_acp")]
 use crate::Client;
@@ -1805,20 +1805,19 @@ impl<
         // Transport progress must outlive successful foreground completion.
         // Application tasks remain cancellable. The inherited close-callback
         // phase still polls them for cleanup, but physical drain alone does not.
-        let transport_driver = if let Some(driver) = transport_future {
+        let transport_driver: BoxFuture<'static, _> = if let Some(driver) = transport_future {
             let termination_sources = termination_sources.clone();
-            async move {
+            Box::pin(async move {
                 let result = driver.await;
                 termination_sources.record(TerminationSource::Transport, &result);
                 drop(transport_completion_tx.send(result.clone()));
                 result
-            }
-            .boxed_maybe_send()
+            })
         } else {
             // Channel-only endpoints have no physical sink work to await.
             // Their protocol drain marker still orders accepted output.
             drop(transport_completion_tx.send(Ok(())));
-            future::ready(Ok(())).boxed_maybe_send()
+            Box::pin(future::ready(Ok(())))
         };
 
         // Destructure the channel endpoints
@@ -2175,7 +2174,7 @@ struct RequestReadiness {
 impl RequestReadiness {
     fn new(future: impl Future<Output = Result<(), crate::Error>> + MaybeSend + 'static) -> Self {
         Self {
-            future: future.boxed_maybe_send(),
+            future: Box::pin(future),
         }
     }
 }
@@ -3272,8 +3271,8 @@ pub struct ConnectionTo<Counterpart: Role> {
     runner_error_scope: Option<run::RunnerErrorScope>,
 }
 
-// Signals between parts of the SDK. They never hold application state, so they
-// are `Send` on every target, and so are the public handles built on them.
+// These signals connect parts of the SDK and never hold application state. They
+// are `Send` on every target, so that handles such as `RequestCancellation` are too.
 type SharedTransportCompletion =
     future::Shared<future::BoxFuture<'static, Result<(), crate::Error>>>;
 type SharedCompletionSignal = future::Shared<future::BoxFuture<'static, ()>>;
@@ -4527,7 +4526,9 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
 
     /// Wait until every dynamic-handler update queued before this call has
     /// been applied by the incoming protocol actor.
-    pub(crate) fn dynamic_handler_barrier(&self) -> BoxFuture<'static, Result<(), crate::Error>> {
+    pub(crate) fn dynamic_handler_barrier(
+        &self,
+    ) -> future::BoxFuture<'static, Result<(), crate::Error>> {
         let (acknowledgment_tx, acknowledgment_rx) = oneshot::channel();
         if let Err(error) =
             self.dynamic_handler_tx
@@ -4535,7 +4536,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
                     acknowledgment_tx,
                 ))
         {
-            return future::ready(Err(crate::Error::into_internal_error(error))).boxed_maybe_send();
+            return future::ready(Err(crate::Error::into_internal_error(error))).boxed();
         }
 
         async move {
@@ -4545,7 +4546,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
                 ))
             })
         }
-        .boxed_maybe_send()
+        .boxed()
     }
 
     fn remove_dynamic_handler(&self, uuid: Uuid) {
@@ -7476,9 +7477,8 @@ where
                 future::ready((!discard || item.is_err()).then_some(item))
             }
         });
-        let outgoing = transport_actor::transport_outgoing_lines_actor(outgoing_frames, outgoing)
-            .boxed_maybe_send()
-            .shared();
+        let outgoing =
+            transport_actor::transport_outgoing_lines_actor(outgoing_frames, outgoing).shared();
         let serve_self = Box::pin({
             let outgoing = outgoing.clone();
             async move {

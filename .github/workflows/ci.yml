@@ -158,9 +158,8 @@ jobs:
         id: wasm-bindgen
         run: |
           # The test runner must have the same version as the library.
-          version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)"
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          package="$(cargo pkgid wasm-bindgen)"
+          echo "version=${package##*@}" >> "$GITHUB_OUTPUT"
 
       - name: Install just and wasm-bindgen
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c

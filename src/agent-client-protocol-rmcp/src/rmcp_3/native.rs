@@ -1,9 +1,9 @@
 //! Direct `OneshotTransport` adapter; no hidden initialization or byte bridge.
 
-use super::{McpRequestAttribution, tasks::with_rmcp_tasks};
+use super::McpRequestAttribution;
 use ::rmcp_3 as rmcp;
 use acp::{
-    BoxFuture, MaybeSend, Role,
+    BoxFuture, Role,
     mcp_server::{McpOutcome, McpRequest, McpRequestContext},
 };
 use agent_client_protocol as acp;
@@ -27,18 +27,13 @@ struct OperationService<S> {
     cancel: CancellationToken,
     completions: Arc<Mutex<Vec<oneshot::Receiver<()>>>>,
 }
-#[allow(
-    refining_impl_trait_internal,
-    reason = "rmcp hides the trait it uses in place of `Send`"
-)]
 impl<S: Service<RoleServer>> Service<RoleServer> for OperationService<S> {
     fn handle_request(
         &self,
         request: <RoleServer as service::ServiceRole>::PeerReq,
         context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<<RoleServer as service::ServiceRole>::Resp, rmcp::ErrorData>>
-    + MaybeSend
-    + '_ {
+    ) -> impl Future<Output = Result<<RoleServer as service::ServiceRole>::Resp, rmcp::ErrorData>> + '_
+    {
         let (done, completion) = oneshot::channel();
         self.completions
             .lock()
@@ -59,7 +54,7 @@ impl<S: Service<RoleServer>> Service<RoleServer> for OperationService<S> {
         &self,
         notification: <RoleServer as service::ServiceRole>::PeerNot,
         context: NotificationContext<RoleServer>,
-    ) -> impl Future<Output = Result<(), rmcp::ErrorData>> + MaybeSend + '_ {
+    ) -> impl Future<Output = Result<(), rmcp::ErrorData>> + '_ {
         let (done, completion) = oneshot::channel();
         self.completions
             .lock()
@@ -135,7 +130,7 @@ pub(crate) fn execute<R: Role, S: Service<RoleServer>>(
     request: McpRequest,
     context: McpRequestContext<R>,
 ) -> BoxFuture<'static, Result<McpOutcome, acp::Error>> {
-    Box::pin(with_rmcp_tasks(async move {
+    Box::pin(async move {
         let id = context.request_id().0.to_string();
         let mut inbound: ClientJsonRpcMessage = match serde_json::from_value(serde_json::json!({
             "jsonrpc":"2.0", "id":id, "method":request.method, "params":request.params,
@@ -203,5 +198,5 @@ pub(crate) fn execute<R: Role, S: Service<RoleServer>>(
         }
         closed.map_err(failure)?;
         result
-    }))
+    })
 }

@@ -80,7 +80,6 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dev-dependencies]
 agent-client-protocol = { workspace = true, features = ["wasm_js"] }
-wasm-bindgen.workspace = true
 wasm-bindgen-test.workspace = true
 
 [lints]

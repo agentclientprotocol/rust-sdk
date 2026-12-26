@@ -335,18 +335,13 @@ the target does not imply a JavaScript host, other OS-less WebAssembly hosts
 must arrange a compatible UUID randomness backend instead. This crate does not
 provide a WebAssembly executor or host I/O adapter.
 
-On single-threaded `wasm32-unknown-unknown`, handlers, transports, tools, and
-the futures the SDK drives do not have to be `Send` or `Sync`. The stream and
-sink of a `Lines` transport can own a `web_sys::WebSocket`, and a handler can own
-a `wasm_bindgen::JsValue` or an `Rc`. In return, the connection future and handles
-such as `ConnectionTo` and `Responder` are `!Send` on that target. Run them with
-a local executor, such as `wasm_bindgen_futures::spawn_local`, and do not keep
-them in a `static` or in a container that requires `Send`.
-
-The bounds are `Send` and `Sync` on every other target, including WASI and
-WebAssembly that nightly Rust builds with the `atomics` target feature. Code
-that is generic over handlers or transports and builds for both kinds of target
-can use the `MaybeSend` and `MaybeSync` bounds that the core crate exports.
+On `wasm32-unknown-unknown` without threads, transports and handlers do not have
+to be `Send`. The sink and stream of a `Lines` transport can hold a
+`web_sys::WebSocket`, and a handler can hold a `wasm_bindgen::JsValue`. The
+connection is then not `Send` either, so run it on a local executor, such as
+`wasm_bindgen_futures::spawn_local`. Every other target, including WASI, requires
+`Send`. The [crate documentation](https://docs.rs/agent-client-protocol/latest/agent_client_protocol/#webassembly)
+describes the bounds to use in code that builds for both kinds of target.
 
 The rmcp integration library also compiles for WASI with its `rmcp_3` feature,
 alone or with its MCP-over-ACP features. It uses Tokio's async I/O utilities and

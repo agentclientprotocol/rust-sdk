@@ -293,11 +293,14 @@ multithreaded runtime. Native examples and tests enable those conveniences
 separately. An application using rmcp macros or stdio transports opts into the
 corresponding features on its own `rmcp` dependency.
 
-The rmcp integration library also compiles for `wasm32-unknown-unknown`, and its
-tools can own `!Send` values there when the target has one thread. It cannot run
-on the event loop of a browser: rmcp needs a Tokio runtime on every target.
-Servers attached to an ACP session do not work on this target, because rmcp also
-needs a clock.
+The rmcp integration library also compiles for `wasm32-unknown-unknown`. Without
+threads, its tools do not have to be `Send` on that target. Two requirements of
+rmcp limit what works there:
+
+- rmcp needs a Tokio runtime, so a server cannot run on the event loop of a
+  browser.
+- rmcp needs a clock to handle requests to a server that is attached to an ACP
+  session. The target has no clock, so the first request to such a server panics.
 
 Neither library provides a WASI executor or host I/O adapter. Supply a compatible
 runtime and transport; see [Transport Architecture](./transport-architecture.md).

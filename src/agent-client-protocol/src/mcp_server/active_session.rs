@@ -232,7 +232,7 @@ pub(super) struct McpActiveSession<Counterpart: Role, Protocol = V1McpProtocol> 
     server_id: McpServerAcpId,
     mcp_connect: Arc<dyn McpServerConnect<Counterpart>>,
     service: Option<Arc<dyn McpService<Counterpart>>>,
-    admission: Arc<AdmissionChecks>,
+    admission: AdmissionChecks,
     active: ActiveRequests,
     protocol: PhantomData<fn() -> Protocol>,
 }
@@ -310,19 +310,15 @@ where
             server_id,
             mcp_connect,
             service,
-            admission: Arc::default(),
+            admission: AdmissionChecks::default(),
             active: Arc::default(),
             protocol: PhantomData,
         }
     }
 
     /// Sets the checks from `McpServer::with_admission`.
-    #[allow(
-        clippy::arc_with_non_send_sync,
-        reason = "the checks are `Send` and `Sync` on every target with threads"
-    )]
     pub(super) fn with_admission(mut self, admission: AdmissionChecks) -> Self {
-        self.admission = Arc::new(admission);
+        self.admission = admission;
         self
     }
 

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use futures::FutureExt;
 use futures::future::{Either, select};
 
-use crate::maybe_send::{BoxFuture, BoxMaybeSend as _, MaybeSend, MaybeSync, dyn_maybe_send_sync};
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync, dyn_maybe_send_sync};
 use crate::{
     ConnectionTo,
     jsonrpc::{Protocol, protocol},
@@ -40,10 +40,11 @@ impl RunnerErrorScope {
         close: impl Fn() + MaybeSend + MaybeSync + 'static,
         cleanup: impl Future<Output = ()> + MaybeSend + 'static,
     ) -> Self {
+        let cleanup: BoxFuture<'static, ()> = Box::pin(cleanup);
         Self {
             error: Arc::default(),
             close: Arc::new(close),
-            cleanup: cleanup.boxed_maybe_send().shared(),
+            cleanup: cleanup.shared(),
         }
     }
 

@@ -393,8 +393,7 @@ pub trait ConnectTo<R: Role>: MaybeSend + 'static {
     /// # Returns
     ///
     /// A future that resolves when the connection ends, either successfully
-    /// or with an error. The future must be `Send`, except on single-threaded
-    /// `wasm32-unknown-unknown`.
+    /// or with an error. The future must be [`MaybeSend`].
     ///
     /// A component that buffers outbound messages should not return `Ok(())`
     /// merely because its client completed: it should first finish messages the

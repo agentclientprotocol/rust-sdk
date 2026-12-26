@@ -12,10 +12,10 @@ test: prep-tests
     cargo test -p agent-client-protocol --no-default-features --locked
     cargo test -p agent-client-protocol-rmcp --features rmcp_3 --locked
 
-# Needs the `wasm32-unknown-unknown` Rust target, and `wasm-bindgen-test-runner`
-# from the `wasm-bindgen-cli` version that matches `wasm-bindgen` in Cargo.lock.
+# Needs the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen-cli`
+# version that matches `wasm-bindgen` in Cargo.lock.
 #
-# Run the tests for single-threaded `wasm32-unknown-unknown` in Node.js.
+# Run the browser WebAssembly tests in Node.js.
 test-browser-wasm:
     cargo test -p agent-client-protocol --test browser_wasm --target wasm32-unknown-unknown --features wasm_js --locked
     cargo test -p agent-client-protocol-rmcp --test browser_wasm --target wasm32-unknown-unknown --features rmcp_3 --locked

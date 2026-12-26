@@ -52,7 +52,6 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 mod attribution;
 mod builder;
-mod tasks;
 
 // The native MCP-over-ACP path follows the core crate's
 // `unstable_mcp_over_acp` feature, not this crate's passthrough feature, so a
@@ -253,7 +252,7 @@ where
             ConnectTo::<role::mcp::Client>::connect_to(byte_streams, client).await
         };
 
-        let bytes_to_rmcp = tasks::with_rmcp_tasks(async {
+        let bytes_to_rmcp = async {
             // Run the rmcp server with the server side of the duplex stream
             let running_server = self
                 .service
@@ -267,7 +266,16 @@ where
                 .await
                 .map(|_quit_reason| ())
                 .map_err(agent_client_protocol::Error::into_internal_error)
-        });
+        };
+
+        // On this target `Cargo.toml` enables rmcp's `local` feature, which spawns
+        // tasks with `tokio::task::spawn_local`. That panics outside a `LocalSet`.
+        #[cfg(all(
+            target_family = "wasm",
+            target_os = "unknown",
+            not(target_feature = "atomics")
+        ))]
+        let bytes_to_rmcp = async { tokio::task::LocalSet::new().run_until(bytes_to_rmcp).await };
 
         (bytes_to_acp, bytes_to_rmcp).try_join().await?;
         Ok(())

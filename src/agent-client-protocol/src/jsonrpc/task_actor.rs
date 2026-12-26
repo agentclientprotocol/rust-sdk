@@ -7,7 +7,7 @@ use futures::{
 };
 
 use crate::ConnectionTo;
-use crate::maybe_send::{BoxFuture, BoxMaybeSend as _, MaybeSend};
+use crate::maybe_send::{BoxFuture, MaybeSend};
 use crate::role::Role;
 use crate::util::process_stream_concurrently;
 
@@ -25,7 +25,7 @@ impl Task {
     ) -> Self {
         let task_future = task_future.into_future();
         Task {
-            future: futures::FutureExt::map(
+            future: Box::pin(futures::FutureExt::map(
                 task_future,
                 |result| match result {
                     Ok(()) => Ok(()),
@@ -39,8 +39,7 @@ impl Task {
                         }))
                     }
                 },
-            )
-            .boxed_maybe_send()
+            )),
         }
     }
 
