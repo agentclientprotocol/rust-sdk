@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
 use agent_client_protocol::TransportFrame;
 use axum::{
@@ -70,12 +70,12 @@ async fn run_ws(
     )
     .await;
 
-    // True only if the agent ended before the client disconnected.
+    // `closed` stays false if the client disconnects first or the socket fails.
     if *closed.borrow() {
-        let (code, reason) = if connection.agent_failed() {
+        let (code, reason) = if connection.agent_failed.load(Ordering::Acquire) {
             (close_code::ERROR, "agent failed")
         } else {
-            (close_code::NORMAL, "agent exited")
+            (close_code::NORMAL, "connection closed")
         };
         let frame = CloseFrame {
             code,

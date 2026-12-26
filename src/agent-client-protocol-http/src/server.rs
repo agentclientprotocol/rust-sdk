@@ -275,8 +275,9 @@ impl CorsOptions {
 /// rejects that POST, the server returns the JSON-RPC error and closes the
 /// connection. This includes errors with `id: null` for invalid request IDs.
 /// Otherwise the component runs until the client sends `DELETE` or disconnects.
-/// If the component ends first, the server closes the WebSocket with code
-/// `1000`, or `1011` if the component returned an error.
+/// If the component ends first, the server ends any open SSE streams or closes
+/// the WebSocket. The close code is `1011` if the component returned an error
+/// and `1000` otherwise.
 ///
 /// Use [`Self::with_options`] to configure the endpoint path, browser origins,
 /// the `/health` route, and
@@ -467,7 +468,7 @@ mod tests {
         tungstenite::{
             Message,
             protocol::frame::{
-                CloseFrame, Frame,
+                Frame,
                 coding::{CloseCode, Data, OpCode},
             },
         },
@@ -632,14 +633,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn websocket_close_frame_tells_whether_the_agent_failed() {
-        for (result, code, reason) in [
-            (Ok(()), CloseCode::Normal, "agent exited"),
-            (
-                Err(Error::internal_error()),
-                CloseCode::Error,
-                "agent failed",
-            ),
+    async fn websocket_close_code_reports_agent_failure() {
+        for (result, code) in [
+            (Ok(()), CloseCode::Normal),
+            (Err(Error::internal_error()), CloseCode::Error),
         ] {
             let server = AcpHttpServer::new(move || ExitingAgent(result.clone()));
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -652,12 +649,10 @@ mod tests {
             let message = timeout(Duration::from_secs(5), client.next())
                 .await
                 .expect("the server should close the WebSocket");
-
-            let expected = CloseFrame {
-                code,
-                reason: reason.into(),
-            };
-            assert_eq!(message.unwrap().unwrap(), Message::Close(Some(expected)));
+            assert!(
+                matches!(&message, Some(Ok(Message::Close(Some(frame)))) if frame.code == code),
+                "expected close code {code}, got {message:?}"
+            );
             server_task.abort();
         }
     }

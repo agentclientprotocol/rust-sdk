@@ -209,7 +209,8 @@ pub(crate) struct Connection {
     agent_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
     router_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
     closed_tx: watch::Sender<bool>,
-    agent_failed: AtomicBool,
+    /// Whether the agent returned an error. Set before its exit closes the streams.
+    pub(crate) agent_failed: Arc<AtomicBool>,
     outbound_transport: OutboundTransport,
 }
 
@@ -256,11 +257,6 @@ impl Connection {
 
     pub(crate) fn subscribe_closed(&self) -> watch::Receiver<bool> {
         self.closed_tx.subscribe()
-    }
-
-    /// Whether the agent ended with an error. Set before the connection closes.
-    pub(crate) fn agent_failed(&self) -> bool {
-        self.agent_failed.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
@@ -695,6 +691,7 @@ impl ConnectionRegistry {
             let (_inbound_result, ()) = futures::join!(inbound, outbound);
         };
 
+        let agent_failed = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Connection {
             protocol_version: OnceLock::new(),
             inbound_tx,
@@ -702,7 +699,7 @@ impl ConnectionRegistry {
             agent_handle: Mutex::new(None),
             router_handle: Mutex::new(None),
             closed_tx,
-            agent_failed: AtomicBool::new(false),
+            agent_failed: agent_failed.clone(),
             outbound_transport,
         });
 
@@ -716,20 +713,17 @@ impl ConnectionRegistry {
         let connection_for_task = Arc::downgrade(&connection);
         let agent_handle = tokio::spawn(async move {
             let conn_id_for_agent = conn_id_for_task.clone();
-            let mut agent_failed = false;
             if let Some(agent_future) = agent_future {
                 let agent = async move {
-                    let failed = agent_future.await.is_err();
-                    if failed {
+                    if agent_future.await.is_err() {
                         error!(connection_id = %conn_id_for_agent, "ACP agent task failed");
+                        agent_failed.store(true, Ordering::Release);
                     }
-                    failed
                 };
                 futures::pin_mut!(agent);
                 futures::pin_mut!(pump);
                 match futures::future::select(agent, pump).await {
-                    futures::future::Either::Left((failed, pump)) => {
-                        agent_failed = failed;
+                    futures::future::Either::Left(((), pump)) => {
                         inbound_abort.abort();
                         let _sent = finish_outbound_tx.send(());
                         pump.await;
@@ -746,9 +740,6 @@ impl ConnectionRegistry {
             let connection_to_close = drain_connection_router(connection_for_task).await;
             connections.write().await.remove(&conn_id_for_task);
             if let Some(connection) = connection_to_close {
-                connection
-                    .agent_failed
-                    .store(agent_failed, Ordering::Release);
                 connection.close_streams();
             }
         });

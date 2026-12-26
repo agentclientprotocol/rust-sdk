@@ -199,17 +199,17 @@ frame. These limits do not affect HTTP requests or outgoing messages.
 ### WebSocket close codes
 
 When the agent ends, the server sends any messages that are still queued and
-then closes the WebSocket. The close code tells the client why:
+then closes the WebSocket with one of these [standard
+codes](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1):
 
-| Code   | Reason         | Meaning                           |
-| ------ | -------------- | --------------------------------- |
-| `1000` | `agent exited` | The agent ended without an error. |
-| `1011` | `agent failed` | The agent ended with an error.    |
+| Code   | Meaning                                                                   |
+| ------ | ------------------------------------------------------------------------- |
+| `1000` | The agent ended without an error, or `DELETE /acp` closed the connection. |
+| `1011` | The agent returned an error.                                              |
 
-The codes come from the [WebSocket
-standard](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1). Check the code
-rather than the reason text, which may change. The close frame does not include
-the error itself, which can contain private data.
+The close frame also includes a short reason to help with debugging. Clients
+should rely on the code, because the reason may change. The frame never includes
+the agent's error, which can contain private data.
 
 If the connection ends without a close frame, most clients report code `1006`.
 This can happen when the server process stops, the network fails, or a message
