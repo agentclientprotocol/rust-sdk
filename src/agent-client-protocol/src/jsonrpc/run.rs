@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use futures::FutureExt;
 use futures::future::{Either, select};
 
+use crate::maybe_send::{BoxFuture, BoxMaybeSend as _, MaybeSend, MaybeSync, dyn_maybe_send_sync};
 use crate::{
     ConnectionTo,
     jsonrpc::{Protocol, protocol},
@@ -22,8 +23,8 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct RunnerErrorScope {
     error: Arc<Mutex<Option<crate::Error>>>,
-    close: Arc<dyn Fn() + Send + Sync>,
-    cleanup: futures::future::Shared<futures::future::BoxFuture<'static, ()>>,
+    close: Arc<dyn_maybe_send_sync!(Fn())>,
+    cleanup: futures::future::Shared<BoxFuture<'static, ()>>,
 }
 
 impl std::fmt::Debug for RunnerErrorScope {
@@ -36,13 +37,13 @@ impl std::fmt::Debug for RunnerErrorScope {
 
 impl RunnerErrorScope {
     pub(crate) fn new(
-        close: impl Fn() + Send + Sync + 'static,
-        cleanup: impl Future<Output = ()> + Send + 'static,
+        close: impl Fn() + MaybeSend + MaybeSync + 'static,
+        cleanup: impl Future<Output = ()> + MaybeSend + 'static,
     ) -> Self {
         Self {
             error: Arc::default(),
             close: Arc::new(close),
-            cleanup: cleanup.boxed().shared(),
+            cleanup: cleanup.boxed_maybe_send().shared(),
         }
     }
 
@@ -56,7 +57,7 @@ impl RunnerErrorScope {
     pub(crate) fn finish(
         &self,
         error: crate::Error,
-    ) -> futures::future::Shared<futures::future::BoxFuture<'static, ()>> {
+    ) -> futures::future::Shared<BoxFuture<'static, ()>> {
         let first_error = {
             let mut stored = self.error.lock().expect("runner error mutex poisoned");
             if stored.is_none() {
@@ -79,12 +80,12 @@ impl RunnerErrorScope {
 ///
 /// Implementations are composed using [`ChainRun`] and run in parallel
 /// when the connection is active.
-pub trait RunWithConnectionTo<Counterpart: Role>: Send {
+pub trait RunWithConnectionTo<Counterpart: Role>: MaybeSend {
     /// Run this task to completion.
     fn run_with_connection_to(
         self,
         cx: ConnectionTo<Counterpart>,
-    ) -> impl Future<Output = Result<(), crate::Error>> + Send;
+    ) -> impl Future<Output = Result<(), crate::Error>> + MaybeSend;
 }
 
 /// A no-op runner that completes immediately.
@@ -95,7 +96,7 @@ impl<Counterpart: Role> RunWithConnectionTo<Counterpart> for NullRun {
     fn run_with_connection_to(
         self,
         _cx: ConnectionTo<Counterpart>,
-    ) -> impl Future<Output = Result<(), crate::Error>> + Send {
+    ) -> impl Future<Output = Result<(), crate::Error>> + MaybeSend {
         std::future::ready(Ok(()))
     }
 }
@@ -176,8 +177,8 @@ impl<Counterpart, F, Fut, P> RunWithConnectionTo<Counterpart> for SpawnedRun<F, 
 where
     Counterpart: Role,
     P: Protocol,
-    F: FnOnce(P::Connection<Counterpart>) -> Fut + Send,
-    Fut: Future<Output = Result<(), crate::Error>> + Send,
+    F: FnOnce(P::Connection<Counterpart>) -> Fut + MaybeSend,
+    Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
 {
     async fn run_with_connection_to(
         self,

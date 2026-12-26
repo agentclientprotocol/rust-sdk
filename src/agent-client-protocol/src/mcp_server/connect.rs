@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::maybe_send::{MaybeSend, MaybeSync};
 use crate::{
     DynConnectTo,
     mcp_server::McpConnectionTo,
@@ -33,7 +34,7 @@ use crate::{
 ///     }
 /// }
 /// ```
-pub trait McpServerConnect<Counterpart: Role>: Send + Sync + 'static {
+pub trait McpServerConnect<Counterpart: Role>: MaybeSend + MaybeSync + 'static {
     /// The name of the MCP server, used in ACP declarations when attached.
     fn name(&self) -> String;
 

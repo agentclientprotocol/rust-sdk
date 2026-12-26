@@ -2,16 +2,16 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use futures::channel::oneshot;
-use futures::future::BoxFuture;
 use uuid::Uuid;
 
+use crate::maybe_send::{BoxFuture, MaybeSend};
 use crate::role::Role;
 use crate::{ConnectionTo, Dispatch, HandleDispatchFrom, Handled};
 
 /// Internal dyn-safe wrapper around [`HandleDispatchFrom`].
 ///
 /// The type parameter is the role's counterpart (who we connect to).
-pub(crate) trait DynHandleDispatchFrom<Counterpart: Role>: Send {
+pub(crate) trait DynHandleDispatchFrom<Counterpart: Role>: MaybeSend {
     fn dyn_handle_dispatch_from(
         &mut self,
         message: Dispatch,

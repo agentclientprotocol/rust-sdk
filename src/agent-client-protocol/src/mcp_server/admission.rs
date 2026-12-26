@@ -2,9 +2,9 @@
 
 use std::{fmt, sync::Arc};
 
-use futures::future::BoxFuture;
 use serde_json::{Map, Value};
 
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync};
 use crate::v1::schema::{McpRequestId, McpServerAcpId, SessionId, ToolCallId};
 
 /// One `mcp/message` request, before it runs.
@@ -257,7 +257,7 @@ impl fmt::Display for McpRejection {
 impl std::error::Error for McpRejection {}
 
 /// One admission check, stored without the type of its closure.
-trait Check: Send + Sync {
+trait Check: MaybeSend + MaybeSync {
     fn admit(&self, request: McpAdmission) -> BoxFuture<'_, Result<(), McpRejection>>;
 }
 
@@ -270,8 +270,10 @@ struct AsyncCheck<F, ToFut> {
 
 impl<F, ToFut> Check for AsyncCheck<F, ToFut>
 where
-    F: Send + Sync,
-    ToFut: for<'a> Fn(&'a F, McpAdmission) -> BoxFuture<'a, Result<(), McpRejection>> + Send + Sync,
+    F: MaybeSend + MaybeSync,
+    ToFut: for<'a> Fn(&'a F, McpAdmission) -> BoxFuture<'a, Result<(), McpRejection>>
+        + MaybeSend
+        + MaybeSync,
 {
     fn admit(&self, request: McpAdmission) -> BoxFuture<'_, Result<(), McpRejection>> {
         (self.to_future_hack)(&self.admit, request)
@@ -287,11 +289,11 @@ impl AdmissionChecks {
         &mut self,
         admit: F,
         to_future_hack: impl for<'a> Fn(&'a F, McpAdmission) -> BoxFuture<'a, Result<(), McpRejection>>
-        + Send
-        + Sync
+        + MaybeSend
+        + MaybeSync
         + 'static,
     ) where
-        F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + Send + Sync + 'static,
+        F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + MaybeSend + MaybeSync + 'static,
     {
         self.0.push(Arc::new(AsyncCheck {
             admit,

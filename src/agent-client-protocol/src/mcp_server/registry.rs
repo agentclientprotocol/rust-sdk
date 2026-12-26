@@ -2,11 +2,11 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use futures::future::BoxFuture;
 use rustc_hash::FxHashMap;
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde_json::{Map, Value};
 
+use crate::maybe_send::{BoxFuture, MaybeSend, MaybeSync};
 use crate::{Error, Role};
 
 #[cfg(feature = "unstable_mcp_over_acp")]
@@ -313,12 +313,12 @@ impl<Counterpart: Role> McpToolRegistry<Counterpart> {
         name: &str,
         admit: F,
         to_future_hack: impl for<'a> Fn(&'a F, McpAdmission) -> BoxFuture<'a, Result<(), McpRejection>>
-        + Send
-        + Sync
+        + MaybeSend
+        + MaybeSync
         + 'static,
     ) -> Result<(), UnknownToolError>
     where
-        F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + Send + Sync + 'static,
+        F: AsyncFn(McpAdmission) -> Result<(), McpRejection> + MaybeSend + MaybeSync + 'static,
     {
         let tool = self
             .tool_indices
@@ -401,7 +401,7 @@ impl<Counterpart: Role> McpToolRegistry<Counterpart> {
 }
 
 /// Erased version of the MCP tool trait that is dyn-compatible.
-trait ErasedMcpTool<Counterpart: Role>: Send + Sync {
+trait ErasedMcpTool<Counterpart: Role>: MaybeSend + MaybeSync {
     fn call_tool(
         &self,
         input: Value,

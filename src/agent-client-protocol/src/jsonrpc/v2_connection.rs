@@ -7,6 +7,7 @@ use super::{
     PreparedRequest, Protocol, SentRequest, V2, protocol_compat, run::RunWithConnectionTo,
 };
 use crate::Agent;
+use crate::maybe_send::MaybeSend;
 use crate::role::{HasPeer, Role};
 use crate::v2::InitializeOutcome;
 
@@ -157,7 +158,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
     #[track_caller]
     pub fn spawn(
         &self,
-        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: Send + 'static>,
+        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: MaybeSend + 'static>,
     ) -> Result<(), crate::Error> {
         self.inner.spawn(task)
     }

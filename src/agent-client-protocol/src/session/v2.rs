@@ -5,6 +5,7 @@ use futures::{
     future::{self, Either},
 };
 
+use crate::maybe_send::MaybeSend;
 use crate::{
     Agent, Client, ConnectionTo as RawConnectionTo, DynamicHandlerGuard, JsonRpcRequest,
     PreparedRequest, Responder, SentRequest, V2,
@@ -438,8 +439,8 @@ where
     where
         Counterpart: HasPeer<Client>,
         Run: 'static,
-        F: FnOnce(SessionSetup<Counterpart, v2::NewSessionResponse>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(SessionSetup<Counterpart, v2::NewSessionResponse>) -> Fut + MaybeSend + 'static,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         let session_connection = self.connection.clone();
         self.prepare_new_session()
@@ -627,8 +628,8 @@ where
     where
         Counterpart: HasPeer<Client>,
         Run: 'static,
-        F: FnOnce(SessionSetup<Counterpart, v2::ForkSessionResponse>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(SessionSetup<Counterpart, v2::ForkSessionResponse>) -> Fut + MaybeSend + 'static,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         let session_connection = self.connection.clone();
         self.prepare_fork_session()
@@ -808,8 +809,10 @@ where
     where
         Counterpart: HasPeer<Client>,
         Run: 'static,
-        F: FnOnce(SessionSetup<Counterpart, v2::ResumeSessionResponse>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(SessionSetup<Counterpart, v2::ResumeSessionResponse>) -> Fut
+            + MaybeSend
+            + 'static,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         let session_id = self.request.session_id.clone();
         let session_connection = self.connection.clone();

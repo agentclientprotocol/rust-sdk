@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use futures::FutureExt;
 use futures::channel::{mpsc, oneshot};
-use futures::future::{self, BoxFuture, Either};
+use futures::future::{self, Either};
 use futures::{AsyncRead, AsyncWrite, StreamExt};
 
 pub(crate) mod close;
@@ -51,6 +51,7 @@ use crate::jsonrpc::outgoing_actor::{OutgoingMessageTx, send_raw_message};
 use crate::jsonrpc::protocol::HandleId;
 #[cfg(feature = "unstable_protocol_v2")]
 pub use crate::jsonrpc::protocol::V2;
+use crate::maybe_send::{BoxFuture, BoxMaybeSend as _, MaybeSend, MaybeSync, dyn_maybe_send};
 
 #[cfg(feature = "unstable_mcp_over_acp")]
 use crate::Client;
@@ -552,7 +553,7 @@ fn params_from_transport(params: Option<RawJsonRpcParams>) -> serde_json::Value 
 /// that the supplied [`ConnectionTo`] addresses. An agent handler therefore
 /// implements `HandleDispatchFrom<Client>`, while a client handler implements
 /// `HandleDispatchFrom<Agent>`.
-pub trait HandleDispatchFrom<Counterpart: Role>: Send {
+pub trait HandleDispatchFrom<Counterpart: Role>: MaybeSend {
     /// Attempt to claim an incoming dispatch (request, notification, or response).
     ///
     /// # Important: do not block
@@ -577,7 +578,7 @@ pub trait HandleDispatchFrom<Counterpart: Role>: Send {
         &mut self,
         message: Dispatch,
         connection: ConnectionTo<Counterpart>,
-    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + Send;
+    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + MaybeSend;
 
     /// Returns a debug description of the registered handlers for diagnostics.
     fn describe_chain(&self) -> impl std::fmt::Debug;
@@ -591,7 +592,7 @@ where
         &mut self,
         message: Dispatch,
         cx: ConnectionTo<Counterpart>,
-    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + Send {
+    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + MaybeSend {
         H::handle_dispatch_from(self, message, cx)
     }
 
@@ -1157,8 +1158,8 @@ impl<
         task: F,
     ) -> Builder<Host, Handler, impl RunWithConnectionTo<Host::Counterpart>, Close, P>
     where
-        F: FnOnce(P::Connection<Host::Counterpart>) -> Fut + Send,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(P::Connection<Host::Counterpart>) -> Fut + MaybeSend,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         let location = Location::caller();
         // Boxed for the same reason as `main_fn` in `connect_with`: the driver
@@ -1208,8 +1209,8 @@ impl<
         callback: F,
     ) -> Builder<Host, Handler, Runner, impl HandleConnectionClose<Host::Counterpart>, P>
     where
-        F: FnOnce(P::Connection<Host::Counterpart>) -> Fut + Send,
-        Fut: Future<Output = Result<(), crate::Error>> + Send,
+        F: FnOnce(P::Connection<Host::Counterpart>) -> Fut + MaybeSend,
+        Fut: Future<Output = Result<(), crate::Error>> + MaybeSend,
     {
         Builder {
             host: self.host,
@@ -1281,15 +1282,15 @@ impl<
                 Dispatch<Req, Notif, P>,
                 P::Connection<Host::Counterpart>,
             ) -> Result<T, crate::Error>
-            + Send,
+            + MaybeSend,
         T: IntoHandled<Dispatch<Req, Notif, P>>,
         ToFut: Fn(
                 &mut F,
                 Dispatch<Req, Notif, P>,
                 P::Connection<Host::Counterpart>,
-            ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-            + Send
-            + Sync,
+            ) -> BoxFuture<'_, Result<T, crate::Error>>
+            + MaybeSend
+            + MaybeSync,
     {
         let handler = MessageHandler::<_, _, P, _, _, _, _>::new(
             self.host.counterpart(),
@@ -1357,16 +1358,16 @@ impl<
                 Responder<Req::Response, P>,
                 P::Connection<Host::Counterpart>,
             ) -> Result<T, crate::Error>
-            + Send,
+            + MaybeSend,
         T: IntoHandled<(Req, Responder<Req::Response, P>)>,
         ToFut: Fn(
                 &mut F,
                 Req,
                 Responder<Req::Response, P>,
                 P::Connection<Host::Counterpart>,
-            ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-            + Send
-            + Sync,
+            ) -> BoxFuture<'_, Result<T, crate::Error>>
+            + MaybeSend
+            + MaybeSync,
     {
         let handler = RequestHandler::<_, _, P, _, _, _>::new(
             self.host.counterpart(),
@@ -1428,15 +1429,16 @@ impl<
     where
         Host::Counterpart: HasPeer<Host::Counterpart>,
         Notif: JsonRpcNotification,
-        F: AsyncFnMut(Notif, P::Connection<Host::Counterpart>) -> Result<T, crate::Error> + Send,
+        F: AsyncFnMut(Notif, P::Connection<Host::Counterpart>) -> Result<T, crate::Error>
+            + MaybeSend,
         T: IntoHandled<(Notif, P::Connection<Host::Counterpart>)>,
         ToFut: Fn(
                 &mut F,
                 Notif,
                 P::Connection<Host::Counterpart>,
-            ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-            + Send
-            + Sync,
+            ) -> BoxFuture<'_, Result<T, crate::Error>>
+            + MaybeSend
+            + MaybeSync,
     {
         let handler = NotificationHandler::<_, _, P, _, _, _>::new(
             self.host.counterpart(),
@@ -1481,15 +1483,15 @@ impl<
                 Dispatch<Req, Notif, P>,
                 P::Connection<Host::Counterpart>,
             ) -> Result<T, crate::Error>
-            + Send,
+            + MaybeSend,
         T: IntoHandled<Dispatch<Req, Notif, P>>,
         ToFut: Fn(
                 &mut F,
                 Dispatch<Req, Notif, P>,
                 P::Connection<Host::Counterpart>,
-            ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-            + Send
-            + Sync,
+            ) -> BoxFuture<'_, Result<T, crate::Error>>
+            + MaybeSend
+            + MaybeSync,
     {
         let handler = MessageHandler::<_, _, P, _, _, _, _>::new(
             self.host.counterpart(),
@@ -1541,16 +1543,16 @@ impl<
                 Responder<Req::Response, P>,
                 P::Connection<Host::Counterpart>,
             ) -> Result<T, crate::Error>
-            + Send,
+            + MaybeSend,
         T: IntoHandled<(Req, Responder<Req::Response, P>)>,
         ToFut: Fn(
                 &mut F,
                 Req,
                 Responder<Req::Response, P>,
                 P::Connection<Host::Counterpart>,
-            ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-            + Send
-            + Sync,
+            ) -> BoxFuture<'_, Result<T, crate::Error>>
+            + MaybeSend
+            + MaybeSync,
     {
         let handler = RequestHandler::<_, _, P, _, _, _>::new(
             self.host.counterpart(),
@@ -1584,15 +1586,16 @@ impl<
     ) -> Builder<Host, impl HandleDispatchFrom<Host::Counterpart>, Runner, Close, P>
     where
         Host::Counterpart: HasPeer<Peer>,
-        F: AsyncFnMut(Notif, P::Connection<Host::Counterpart>) -> Result<T, crate::Error> + Send,
+        F: AsyncFnMut(Notif, P::Connection<Host::Counterpart>) -> Result<T, crate::Error>
+            + MaybeSend,
         T: IntoHandled<(Notif, P::Connection<Host::Counterpart>)>,
         ToFut: Fn(
                 &mut F,
                 Notif,
                 P::Connection<Host::Counterpart>,
-            ) -> crate::BoxFuture<'_, Result<T, crate::Error>>
-            + Send
-            + Sync,
+            ) -> BoxFuture<'_, Result<T, crate::Error>>
+            + MaybeSend
+            + MaybeSync,
     {
         let handler = NotificationHandler::<_, _, P, _, _, _>::new(
             self.host.counterpart(),
@@ -1810,12 +1813,12 @@ impl<
                 drop(transport_completion_tx.send(result.clone()));
                 result
             }
-            .boxed()
+            .boxed_maybe_send()
         } else {
             // Channel-only endpoints have no physical sink work to await.
             // Their protocol drain marker still orders accepted output.
             drop(transport_completion_tx.send(Ok(())));
-            future::ready(Ok(())).boxed()
+            future::ready(Ok(())).boxed_maybe_send()
         };
 
         // Destructure the channel endpoints
@@ -2161,7 +2164,7 @@ pub(crate) struct ResponsePayload {
 }
 
 type ResponseRouteHook =
-    Box<dyn FnOnce(&str, &serde_json::Value) -> Result<(), crate::Error> + Send>;
+    Box<dyn_maybe_send!(FnOnce(&str, &serde_json::Value) -> Result<(), crate::Error>)>;
 
 /// A prerequisite that must complete before an outgoing request is published
 /// to the transport.
@@ -2170,9 +2173,9 @@ struct RequestReadiness {
 }
 
 impl RequestReadiness {
-    fn new(future: impl Future<Output = Result<(), crate::Error>> + Send + 'static) -> Self {
+    fn new(future: impl Future<Output = Result<(), crate::Error>> + MaybeSend + 'static) -> Self {
         Self {
-            future: future.boxed(),
+            future: future.boxed_maybe_send(),
         }
     }
 }
@@ -2489,7 +2492,7 @@ pub struct RequestCancellation {
 struct RequestCancellationState {
     cancelled: AtomicBool,
     signal_tx: Mutex<Option<oneshot::Sender<()>>>,
-    signal_rx: future::Shared<BoxFuture<'static, ()>>,
+    signal_rx: SharedCompletionSignal,
 }
 
 impl RequestCancellation {
@@ -3269,9 +3272,11 @@ pub struct ConnectionTo<Counterpart: Role> {
     runner_error_scope: Option<run::RunnerErrorScope>,
 }
 
-type SharedTransportCompletion = future::Shared<BoxFuture<'static, Result<(), crate::Error>>>;
-
-type SharedCompletionSignal = future::Shared<BoxFuture<'static, ()>>;
+// Signals between parts of the SDK. They never hold application state, so they
+// are `Send` on every target, and so are the public handles built on them.
+type SharedTransportCompletion =
+    future::Shared<future::BoxFuture<'static, Result<(), crate::Error>>>;
+type SharedCompletionSignal = future::Shared<future::BoxFuture<'static, ()>>;
 
 #[derive(Default)]
 struct ProtectedOperations {
@@ -3311,7 +3316,7 @@ struct IncomingClosedState {
     closing: AtomicBool,
     closed: AtomicBool,
     signal_tx: Mutex<Option<oneshot::Sender<()>>>,
-    signal_rx: future::Shared<BoxFuture<'static, ()>>,
+    signal_rx: SharedCompletionSignal,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
     #[cfg(any(feature = "unstable_mcp_over_acp", test))]
     shutdown_rx: SharedCompletionSignal,
@@ -3606,7 +3611,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
     pub(crate) fn finish_runner_error(
         &self,
         error: crate::Error,
-    ) -> impl Future<Output = ()> + Send + '_ {
+    ) -> impl Future<Output = ()> + MaybeSend + '_ {
         if let Some(scope) = &self.runner_error_scope {
             Either::Left(scope.finish(error))
         } else {
@@ -3622,7 +3627,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
     #[track_caller]
     pub(crate) fn spawn_protected(
         &self,
-        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: Send + 'static>,
+        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: MaybeSend + 'static>,
     ) -> Result<(), crate::Error> {
         let mut state = self
             .protected_operations
@@ -3837,7 +3842,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
     #[track_caller]
     pub fn spawn(
         &self,
-        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: Send + 'static>,
+        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: MaybeSend + 'static>,
     ) -> Result<(), crate::Error> {
         let location = std::panic::Location::caller();
         let task = task.into_future();
@@ -4214,13 +4219,13 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
         P: Protocol,
         Peer: Role,
         Req: JsonRpcRequest,
-        BeforeSend: Future<Output = Result<(), crate::Error>> + Send + 'static,
+        BeforeSend: Future<Output = Result<(), crate::Error>> + MaybeSend + 'static,
     >(
         &self,
         peer: Peer,
         request: Req,
         before_send: BeforeSend,
-        response_hook: impl FnOnce(&Req::Response) -> Result<(), crate::Error> + Send + 'static,
+        response_hook: impl FnOnce(&Req::Response) -> Result<(), crate::Error> + MaybeSend + 'static,
     ) -> PreparedRequest<Req::Response, P>
     where
         Counterpart: HasPeer<Peer>,
@@ -4264,7 +4269,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
         P: Protocol,
         Peer: Role,
         Req: JsonRpcRequest,
-        BeforeSend: Future<Output = Result<(), crate::Error>> + Send + 'static,
+        BeforeSend: Future<Output = Result<(), crate::Error>> + MaybeSend + 'static,
     >(
         &self,
         peer: Peer,
@@ -4530,7 +4535,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
                     acknowledgment_tx,
                 ))
         {
-            return future::ready(Err(crate::Error::into_internal_error(error))).boxed();
+            return future::ready(Err(crate::Error::into_internal_error(error))).boxed_maybe_send();
         }
 
         async move {
@@ -4540,7 +4545,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
                 ))
             })
         }
-        .boxed()
+        .boxed_maybe_send()
     }
 
     fn remove_dynamic_handler(&self, uuid: Uuid) {
@@ -4596,9 +4601,9 @@ pub struct DynamicHandlerGuard<R: Role> {
 }
 
 /// Private registration-local cleanup, independent of connection task admission.
-pub(crate) trait DynamicHandlerCleanup: std::fmt::Debug + Send + Sync {
+pub(crate) trait DynamicHandlerCleanup: std::fmt::Debug + MaybeSend + MaybeSync {
     fn close(&self);
-    fn wait(&self) -> futures::future::BoxFuture<'static, ()>;
+    fn wait(&self) -> BoxFuture<'static, ()>;
 }
 
 impl<R: Role> DynamicHandlerGuard<R> {
@@ -4760,7 +4765,7 @@ pub struct Responder<T: JsonRpcResponse = serde_json::Value, P: Protocol = Raw> 
     drop_guard: ResponderDropGuard,
 }
 
-type ResponseFn<T, U> = Box<dyn FnOnce(crate::Result<T>) -> crate::Result<U> + Send>;
+type ResponseFn<T, U> = Box<dyn_maybe_send!(FnOnce(crate::Result<T>) -> crate::Result<U>)>;
 
 pub(crate) type RequestWithResponder<R> = (R, Responder<<R as JsonRpcRequest>::Response>);
 
@@ -4972,7 +4977,9 @@ impl<T: JsonRpcResponse, P: Protocol> Responder<T, P> {
     /// type `U` into type `T` before sending.
     pub fn wrap_params<U: JsonRpcResponse>(
         self,
-        wrap_fn: impl FnOnce(&str, Result<U, crate::Error>) -> Result<T, crate::Error> + Send + 'static,
+        wrap_fn: impl FnOnce(&str, Result<U, crate::Error>) -> Result<T, crate::Error>
+        + MaybeSend
+        + 'static,
     ) -> Responder<U, P> {
         let method = self.method.clone();
         let send_fn = self.send_fn;
@@ -5280,7 +5287,9 @@ impl<T: JsonRpcResponse, P: Protocol> ResponseRouter<T, P> {
     /// type `U` into type `T` before sending.
     fn wrap_params<U: JsonRpcResponse>(
         self,
-        wrap_fn: impl FnOnce(&str, Result<U, crate::Error>) -> Result<T, crate::Error> + Send + 'static,
+        wrap_fn: impl FnOnce(&str, Result<U, crate::Error>) -> Result<T, crate::Error>
+        + MaybeSend
+        + 'static,
     ) -> ResponseRouter<U, P> {
         let method = self.method.clone();
         ResponseRouter {
@@ -6252,7 +6261,7 @@ impl<T, P: Protocol> PreparedRequest<T, P> {
     /// The mapper has the same contract as [`SentRequest::map`].
     pub fn map<U>(
         self,
-        map_fn: impl FnOnce(T) -> Result<U, crate::Error> + 'static + Send,
+        map_fn: impl FnOnce(T) -> Result<U, crate::Error> + 'static + MaybeSend,
     ) -> PreparedRequest<U, P>
     where
         T: 'static,
@@ -6332,11 +6341,11 @@ impl<T, P: Protocol> PreparedRequest<T, P> {
     #[track_caller]
     pub fn on_receiving_result<F>(
         self,
-        task: impl FnOnce(Result<T, crate::Error>) -> F + 'static + Send,
+        task: impl FnOnce(Result<T, crate::Error>) -> F + 'static + MaybeSend,
     ) -> Result<(), crate::Error>
     where
         T: 'static,
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
     {
         self.consume_with(move |response| match response {
             Ok(result) => Either::Left(task(result)),
@@ -6358,11 +6367,11 @@ impl<T, P: Protocol> PreparedRequest<T, P> {
     pub fn on_receiving_ok_result<F, Q: Protocol>(
         self,
         responder: Responder<T, Q>,
-        task: impl FnOnce(T, Responder<T, Q>) -> F + 'static + Send,
+        task: impl FnOnce(T, Responder<T, Q>) -> F + 'static + MaybeSend,
     ) -> Result<(), crate::Error>
     where
         T: JsonRpcResponse,
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
     {
         self.on_receiving_result(async move |result| match result {
             Ok(value) => task(value, responder).await,
@@ -6406,11 +6415,11 @@ impl<T, P: Protocol> PreparedRequest<T, P> {
     #[track_caller]
     fn consume_with<F>(
         self,
-        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + Send,
+        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + MaybeSend,
     ) -> Result<(), crate::Error>
     where
         T: 'static,
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
     {
         let published_tx = self.register_consumer(handle)?;
         drop(self.publication.publish());
@@ -6423,11 +6432,11 @@ impl<T, P: Protocol> PreparedRequest<T, P> {
     #[track_caller]
     fn register_consumer<F>(
         &self,
-        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + Send,
+        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + MaybeSend,
     ) -> Result<oneshot::Sender<SentRequest<T, P>>, crate::Error>
     where
         T: 'static,
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
     {
         self.sent.response_ordering.mark_ordered();
         let (published_tx, published_rx) = oneshot::channel::<SentRequest<T, P>>();
@@ -6874,7 +6883,7 @@ impl<T, P: Protocol> SentRequest<T, P> {
     #[cfg_attr(not(feature = "unstable_protocol_v2"), allow(dead_code))]
     pub(crate) fn recover_error(
         self,
-        recover: impl FnOnce(crate::Error) -> Result<T, crate::Error> + 'static + Send,
+        recover: impl FnOnce(crate::Error) -> Result<T, crate::Error> + 'static + MaybeSend,
     ) -> SentRequest<T, P>
     where
         T: 'static,
@@ -6899,7 +6908,7 @@ impl<T, P: Protocol> SentRequest<T, P> {
     /// because its work is spawned onto the connection.
     pub fn map<U>(
         self,
-        map_fn: impl FnOnce(T) -> Result<U, crate::Error> + 'static + Send,
+        map_fn: impl FnOnce(T) -> Result<U, crate::Error> + 'static + MaybeSend,
     ) -> SentRequest<U, P>
     where
         T: 'static,
@@ -7027,11 +7036,11 @@ impl<T, P: Protocol> SentRequest<T, P> {
     #[track_caller]
     fn consume_with<F>(
         self,
-        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + Send,
+        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + MaybeSend,
     ) -> Result<(), crate::Error>
     where
         T: 'static,
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
     {
         self.response_ordering.mark_ordered();
         let task_tx = self.task_tx.clone();
@@ -7040,11 +7049,11 @@ impl<T, P: Protocol> SentRequest<T, P> {
 
     fn handle_response<F>(
         self,
-        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + Send,
-    ) -> impl Future<Output = Result<(), crate::Error>> + Send
+        handle: impl FnOnce(Result<Result<T, crate::Error>, crate::Error>) -> F + 'static + MaybeSend,
+    ) -> impl Future<Output = Result<(), crate::Error>> + MaybeSend
     where
         T: 'static,
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
     {
         let method = self.method;
         let response_rx = self.response_rx;
@@ -7276,10 +7285,10 @@ impl<T, P: Protocol> SentRequest<T, P> {
     pub fn on_receiving_ok_result<F, Q: Protocol>(
         self,
         responder: Responder<T, Q>,
-        task: impl FnOnce(T, Responder<T, Q>) -> F + 'static + Send,
+        task: impl FnOnce(T, Responder<T, Q>) -> F + 'static + MaybeSend,
     ) -> Result<(), crate::Error>
     where
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
         T: JsonRpcResponse,
     {
         self.on_receiving_result(async move |result| match result {
@@ -7370,11 +7379,11 @@ impl<T, P: Protocol> SentRequest<T, P> {
     #[track_caller]
     pub fn on_receiving_result<F>(
         self,
-        task: impl FnOnce(Result<T, crate::Error>) -> F + 'static + Send,
+        task: impl FnOnce(Result<T, crate::Error>) -> F + 'static + MaybeSend,
     ) -> Result<(), crate::Error>
     where
         T: 'static,
-        F: Future<Output = Result<(), crate::Error>> + 'static + Send,
+        F: Future<Output = Result<(), crate::Error>> + 'static + MaybeSend,
     {
         self.consume_with(move |response| match response {
             // Invoke the callback before constructing its future so the
@@ -7427,8 +7436,8 @@ pub struct Lines<OutgoingSink, IncomingStream> {
 
 impl<OutgoingSink, IncomingStream> Lines<OutgoingSink, IncomingStream>
 where
-    OutgoingSink: futures::Sink<String, Error = std::io::Error> + Send + 'static,
-    IncomingStream: futures::Stream<Item = std::io::Result<String>> + Send + 'static,
+    OutgoingSink: futures::Sink<String, Error = std::io::Error> + MaybeSend + 'static,
+    IncomingStream: futures::Stream<Item = std::io::Result<String>> + MaybeSend + 'static,
 {
     /// Create a new line stream transport.
     pub fn new(outgoing: OutgoingSink, incoming: IncomingStream) -> Self {
@@ -7468,7 +7477,7 @@ where
             }
         });
         let outgoing = transport_actor::transport_outgoing_lines_actor(outgoing_frames, outgoing)
-            .boxed()
+            .boxed_maybe_send()
             .shared();
         let serve_self = Box::pin({
             let outgoing = outgoing.clone();
@@ -7505,8 +7514,8 @@ where
 
 impl<OutgoingSink, IncomingStream, R: Role> ConnectTo<R> for Lines<OutgoingSink, IncomingStream>
 where
-    OutgoingSink: futures::Sink<String, Error = std::io::Error> + Send + 'static,
-    IncomingStream: futures::Stream<Item = std::io::Result<String>> + Send + 'static,
+    OutgoingSink: futures::Sink<String, Error = std::io::Error> + MaybeSend + 'static,
+    IncomingStream: futures::Stream<Item = std::io::Result<String>> + MaybeSend + 'static,
 {
     async fn connect_to(self, client: impl ConnectTo<R::Counterpart>) -> Result<(), crate::Error> {
         let (channel, driver) = self.into_channel_transport();
@@ -7572,8 +7581,8 @@ pub struct ByteStreams<OB, IB> {
 
 impl<OB, IB> ByteStreams<OB, IB>
 where
-    OB: AsyncWrite + Send + 'static,
-    IB: AsyncRead + Send + 'static,
+    OB: AsyncWrite + MaybeSend + 'static,
+    IB: AsyncRead + MaybeSend + 'static,
 {
     /// Create a new byte stream transport.
     pub fn new(outgoing: OB, incoming: IB) -> Self {
@@ -7598,8 +7607,8 @@ where
     fn into_lines(
         self,
     ) -> Lines<
-        impl futures::Sink<String, Error = std::io::Error> + Send + 'static,
-        impl futures::Stream<Item = std::io::Result<String>> + Send + 'static,
+        impl futures::Sink<String, Error = std::io::Error> + MaybeSend + 'static,
+        impl futures::Stream<Item = std::io::Result<String>> + MaybeSend + 'static,
     > {
         let Self {
             outgoing,
@@ -7630,9 +7639,9 @@ pub(crate) const DEFAULT_MAX_LINE_SIZE: NonZeroUsize = NonZeroUsize::new(64 * 10
 pub(crate) fn lossy_lines<R>(
     reader: R,
     max_line_size: NonZeroUsize,
-) -> impl futures::Stream<Item = std::io::Result<String>> + Send + 'static
+) -> impl futures::Stream<Item = std::io::Result<String>> + MaybeSend + 'static
 where
-    R: AsyncRead + Send + 'static,
+    R: AsyncRead + MaybeSend + 'static,
 {
     use futures::{AsyncBufReadExt as _, AsyncReadExt as _};
 
@@ -7688,8 +7697,8 @@ where
 
 impl<OB, IB, R: Role> ConnectTo<R> for ByteStreams<OB, IB>
 where
-    OB: AsyncWrite + Send + 'static,
-    IB: AsyncRead + Send + 'static,
+    OB: AsyncWrite + MaybeSend + 'static,
+    IB: AsyncRead + MaybeSend + 'static,
 {
     async fn connect_to(self, client: impl ConnectTo<R::Counterpart>) -> Result<(), crate::Error> {
         ConnectTo::<R>::connect_to(self.into_lines(), client).await
@@ -7859,8 +7868,8 @@ impl Channel {
     pub async fn bridge_with_inspection(
         left: Self,
         right: Self,
-        mut left_to_right: impl FnMut(&RawJsonRpcMessage) -> Result<(), crate::Error> + Send,
-        mut right_to_left: impl FnMut(&RawJsonRpcMessage) -> Result<(), crate::Error> + Send,
+        mut left_to_right: impl FnMut(&RawJsonRpcMessage) -> Result<(), crate::Error> + MaybeSend,
+        mut right_to_left: impl FnMut(&RawJsonRpcMessage) -> Result<(), crate::Error> + MaybeSend,
     ) -> Result<(), crate::Error> {
         let Self {
             rx: mut left_rx,

@@ -5,6 +5,7 @@ use super::{
     McpRejection, McpRequest, McpRequestContext, McpServerConnect, McpService,
     admission::AdmissionChecks,
 };
+use crate::maybe_send::BoxFuture;
 use crate::{
     Agent, ConnectTo, ConnectionTo, Dispatch, ErrorCode, HandleDispatchFrom, Handled,
     JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, RawJsonRpcError, RawJsonRpcMessage,
@@ -54,7 +55,7 @@ impl DynamicHandlerCleanup for RegistrationCleanup {
         registry.wake_if_finished();
     }
 
-    fn wait(&self) -> futures::future::BoxFuture<'static, ()> {
+    fn wait(&self) -> BoxFuture<'static, ()> {
         let active = self.0.clone();
         Box::pin(async move {
             let rx = {
@@ -316,6 +317,10 @@ where
     }
 
     /// Sets the checks from `McpServer::with_admission`.
+    #[allow(
+        clippy::arc_with_non_send_sync,
+        reason = "the checks are `Send` and `Sync` on every target with threads"
+    )]
     pub(super) fn with_admission(mut self, admission: AdmissionChecks) -> Self {
         self.admission = Arc::new(admission);
         self
@@ -437,7 +442,7 @@ where
                             }
                         };
                         Box::pin(future::ready(result))
-                            as futures::future::BoxFuture<'static, Result<(), crate::Error>>
+                            as BoxFuture<'static, Result<(), crate::Error>>
                     })
                 };
                 let metadata = params

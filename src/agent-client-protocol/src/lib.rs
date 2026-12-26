@@ -173,12 +173,17 @@
 //! `AsyncWrite`. The embedding runtime must drive the resulting connection
 //! future.
 //!
-//! Handlers, transports, and connection futures must be `Send` on every
-//! target, including WebAssembly. JavaScript host values such as
-//! `wasm_bindgen::JsValue` are `!Send`, so keep them outside the connection and
-//! exchange `Send` data with it through `Channel` or `ByteStreams`. A later
-//! release may relax these bounds on WebAssembly. That change would not affect
-//! native code.
+//! On single-threaded `wasm32-unknown-unknown`, handlers, transports, tools, and
+//! the futures the SDK drives do not have to be `Send` or `Sync`. They can own
+//! JavaScript host values, such as `wasm_bindgen::JsValue`, and `Rc`. The
+//! connection future and handles such as [`ConnectionTo`] and [`Responder`] are
+//! then `!Send` too, so run them with a local executor, such as
+//! `wasm_bindgen_futures::spawn_local`.
+//!
+//! On every other target these bounds are `Send` and `Sync`. This includes WASI,
+//! and WebAssembly that nightly Rust builds with the `atomics` target feature.
+//! Code that is generic over handlers or transports and builds for both kinds of
+//! target can use [`MaybeSend`] and [`MaybeSync`] as bounds.
 //!
 //! ## Core Concepts
 //!
@@ -197,6 +202,8 @@ pub mod component;
 pub mod concepts;
 /// JSON-RPC connection and handler infrastructure
 mod jsonrpc;
+/// Thread-safety bounds that single-threaded browser targets do not need
+mod maybe_send;
 /// Runtime-agnostic MCP server support, including optional attachment to ACP sessions.
 pub mod mcp_server;
 /// Role types for ACP connections
@@ -240,8 +247,7 @@ pub mod __private {
     pub use serde_json;
 }
 
-// Re-export BoxFuture for implementing SDK traits that return boxed futures.
-pub use futures::future::BoxFuture;
+pub use maybe_send::{BoxFuture, MaybeSend, MaybeSync};
 
 mod error;
 pub use error::{Error, ErrorCode, Result};

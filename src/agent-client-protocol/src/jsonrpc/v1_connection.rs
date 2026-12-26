@@ -6,6 +6,7 @@ use super::{
     HandleConnectionClose, HandleDispatchFrom, JsonRpcNotification, JsonRpcRequest,
     PreparedRequest, Protocol, SentRequest, V1, run::RunWithConnectionTo,
 };
+use crate::maybe_send::MaybeSend;
 use crate::role::{HasPeer, Role};
 
 /// A protocol-v1 connection context.
@@ -90,7 +91,7 @@ impl<Counterpart: Role> ConnectionTo<Counterpart> {
     #[track_caller]
     pub fn spawn(
         &self,
-        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: Send + 'static>,
+        task: impl IntoFuture<Output = Result<(), crate::Error>, IntoFuture: MaybeSend + 'static>,
     ) -> Result<(), crate::Error> {
         self.inner.spawn(task)
     }

@@ -8,6 +8,7 @@ use std::{any::TypeId, fmt::Debug, future::Future, hash::Hash};
 
 use serde::{Deserialize, Serialize};
 
+use crate::maybe_send::MaybeSend;
 use crate::{Builder, ConnectionTo, Dispatch, Handled, JsonRpcMessage, UntypedMessage};
 use crate::{schema::SuccessorMessage, v1::schema::PROXY_METHOD_NAMES};
 
@@ -46,7 +47,7 @@ pub trait Role: Debug + Clone + Send + Sync + 'static + Eq + Ord + Hash {
         &self,
         message: Dispatch,
         connection: ConnectionTo<Self>,
-    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + Send;
+    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + MaybeSend;
 
     /// Returns the counterpart role.
     fn counterpart(&self) -> Self::Counterpart;
@@ -282,7 +283,7 @@ impl Role for UntypedRole {
         &self,
         message: Dispatch,
         _connection: ConnectionTo<Self>,
-    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + Send {
+    ) -> impl Future<Output = Result<Handled<Dispatch>, crate::Error>> + MaybeSend {
         std::future::ready(Ok(Handled::No {
             message,
             retry: false,
