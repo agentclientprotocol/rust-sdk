@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [5.11.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.10.0...agent-client-protocol-http-v5.11.0) - 2026-12-26
+
+### Fixed
+
+- *(http)* send a WebSocket close frame when the agent ends ([#573](https://github.com/agentclientprotocol/rust-sdk/pull/573))
+- *(acp)* reject unsafe numeric request IDs in v2 ([#572](https://github.com/agentclientprotocol/rust-sdk/pull/572))
+
 ## [5.10.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-http-v5.9.0...agent-client-protocol-http-v5.10.0) - 2026-12-22
 
 ### Added
