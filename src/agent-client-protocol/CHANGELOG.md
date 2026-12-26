@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [5.11.0](https://github.com/agentclientprotocol/rust-sdk/compare/v5.10.0...v5.11.0) - 2026-12-26
+
+### Added
+
+- *(acp)* allow !Send handlers and transports in browser WebAssembly ([#574](https://github.com/agentclientprotocol/rust-sdk/pull/574))
+- *(acp)* limit incoming line size ([#571](https://github.com/agentclientprotocol/rust-sdk/pull/571))
+
+### Fixed
+
+- *(acp)* reject unsafe numeric request IDs in v2 ([#572](https://github.com/agentclientprotocol/rust-sdk/pull/572))
+- *(acp)* start agent processes one at a time ([#570](https://github.com/agentclientprotocol/rust-sdk/pull/570))
+
+### Other
+
+- *(acp)* pin test futures locally to satisfy clippy 1.101 ([#575](https://github.com/agentclientprotocol/rust-sdk/pull/575))
+
 ## [5.10.0](https://github.com/agentclientprotocol/rust-sdk/compare/v5.9.0...v5.10.0) - 2026-12-22
 
 ### Added

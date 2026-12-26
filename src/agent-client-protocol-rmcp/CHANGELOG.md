@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.11.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-rmcp-v5.10.0...agent-client-protocol-rmcp-v5.11.0) - 2026-12-26
+
+### Added
+
+- *(acp)* allow !Send handlers and transports in browser WebAssembly ([#574](https://github.com/agentclientprotocol/rust-sdk/pull/574))
+
 ## [5.8.0](https://github.com/agentclientprotocol/rust-sdk/compare/agent-client-protocol-rmcp-v5.7.0...agent-client-protocol-rmcp-v5.8.0) - 2026-12-10
 
 ### Added
